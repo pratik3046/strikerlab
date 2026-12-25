@@ -170,6 +170,8 @@ export class GameController {
   private resizeObserver: ResizeObserver;
   private onHudUpdate: HudListener;
   private lastHudEmit = 0;
+  private pageHidden = false;
+  private destroyed = false;
 
   constructor(canvas: HTMLCanvasElement, onHudUpdate: HudListener) {
     this.canvas = canvas;
@@ -237,10 +239,16 @@ export class GameController {
       },
     });
 
-    this.resizeObserver = new ResizeObserver(() => this.handleResize());
+    this.resizeObserver = new ResizeObserver(() => {
+      if (!this.destroyed) {
+        this.handleResize();
+      }
+    });
     if (this.canvas.parentElement) {
       this.resizeObserver.observe(this.canvas.parentElement);
     }
+
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
     this.handleResize();
     this.emitHud(true);
@@ -248,16 +256,30 @@ export class GameController {
   }
 
   public destroy(): void {
+    this.destroyed = true;
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     this.clearTimers();
     this.resizeObserver.disconnect();
     this.input.destroy();
     this.socketClient.disconnect();
     this.sound.destroy();
   }
+
+  private handleVisibilityChange = (): void => {
+    this.pageHidden = document.hidden;
+    if (this.pageHidden) {
+      this.input.cancelDrag();
+      this.accumulator = 0;
+    } else {
+      // Reset timestamp so returning to the tab never produces a delta spike
+      this.lastTimestamp = performance.now();
+      this.accumulator = 0;
+    }
+  };
 
   public startMatch(config: MatchConfig): void {
     this.leaveOnlineRoomIfActive();
@@ -1052,6 +1074,16 @@ export class GameController {
   private startLoop(): void {
     this.lastTimestamp = performance.now();
     const tick = (now: number): void => {
+      if (this.destroyed) {
+        return;
+      }
+
+      if (this.pageHidden) {
+        this.lastTimestamp = now;
+        this.rafId = requestAnimationFrame(tick);
+        return;
+      }
+
       const rawDt = Math.min(MAX_ACCUMULATOR_DT, Math.max(0, (now - this.lastTimestamp) / 1000));
       this.lastTimestamp = now;
 

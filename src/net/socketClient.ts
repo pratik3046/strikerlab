@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import { io, type Socket } from 'socket.io-client';
 import type { GameMode } from '../engine/types';
 import {
@@ -10,6 +11,15 @@ import {
   type ShotExecutePayload,
   type TurnChecksumPayload,
 } from './protocol';
+
+function resolveServerUrl(): string | undefined {
+  const raw = import.meta.env.VITE_SERVER_URL;
+  if (typeof raw === 'string' && raw.trim().length > 0) {
+    return raw.trim().replace(/\/+$/, '');
+  }
+  // Undefined uses same-origin (proxied to localhost:3001 in Vite dev)
+  return undefined;
+}
 
 const SESSION_STORAGE_KEY = 'strikerlab_online_session_v1';
 
@@ -61,12 +71,17 @@ export class SocketClient {
       return this.socket;
     }
 
-    const socket = io({
+    const serverUrl = resolveServerUrl();
+    const socket = io(serverUrl, {
       path: '/socket.io',
       transports: ['websocket', 'polling'],
+      withCredentials: true,
       reconnection: true,
-      reconnectionAttempts: 10,
+      reconnectionAttempts: 12,
       reconnectionDelay: 600,
+      reconnectionDelayMax: 6000,
+      randomizationFactor: 0.4,
+      timeout: 10000,
     });
 
     socket.on('connect', () => {

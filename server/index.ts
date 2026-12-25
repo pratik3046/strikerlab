@@ -1,4 +1,4 @@
-import cors from 'cors';
+import cors, { type CorsOptions } from 'cors';
 import express from 'express';
 import { createServer } from 'node:http';
 import { Server } from 'socket.io';
@@ -12,10 +12,53 @@ import type {
 } from './types';
 
 const PORT = Number(process.env.PORT) || 3001;
+const NODE_ENV = process.env.NODE_ENV || 'development';
 const SHOT_EXECUTE_LEAD_MS = 90;
 
+const DEFAULT_DEV_ORIGINS = [
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://localhost:4173',
+  'http://127.0.0.1:4173',
+];
+
+function parseAllowedOrigins(): string[] {
+  const raw = process.env.CLIENT_ORIGIN;
+  if (!raw || raw.trim().length === 0) {
+    return DEFAULT_DEV_ORIGINS;
+  }
+  return raw
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .filter((origin) => origin.length > 0);
+}
+
+const allowedOrigins = parseAllowedOrigins();
+
+function isOriginAllowed(origin: string | undefined): boolean {
+  // Allow same-origin / non-browser requests (e.g. Render health checks, curl)
+  if (!origin) {
+    return true;
+  }
+  const normalized = origin.replace(/\/+$/, '');
+  return allowedOrigins.includes(normalized);
+}
+
+const corsOptions: CorsOptions = {
+  origin(origin, callback) {
+    if (isOriginAllowed(origin)) {
+      callback(null, true);
+      return;
+    }
+    callback(new Error(`CORS origin denied: ${origin ?? 'unknown'}`));
+  },
+  methods: ['GET', 'POST'],
+  credentials: true,
+};
+
 const app = express();
-app.use(cors());
+app.disable('x-powered-by');
+app.use(cors(corsOptions));
 
 const httpServer = createServer(app);
 const io = new Server<
@@ -25,8 +68,15 @@ const io = new Server<
   SocketData
 >(httpServer, {
   cors: {
-    origin: true,
+    origin(origin, callback) {
+      if (isOriginAllowed(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(new Error(`Socket.IO CORS origin denied: ${origin ?? 'unknown'}`));
+    },
     methods: ['GET', 'POST'],
+    credentials: true,
   },
   pingInterval: 10000,
   pingTimeout: 8000,
@@ -35,10 +85,12 @@ const io = new Server<
 const rooms = new RoomManager();
 
 app.get('/health', (_req, res) => {
-  res.json({
+  res.status(200).json({
     ok: true,
+    env: NODE_ENV,
     rooms: rooms.roomCount,
     uptimeSec: Math.round(process.uptime()),
+    timestamp: new Date().toISOString(),
   });
 });
 
@@ -239,6 +291,38 @@ io.on('connection', (socket) => {
   });
 });
 
+let shuttingDown = false;
+function gracefulShutdown(signal: string): void {
+  if (shuttingDown) {
+    return;
+  }
+  shuttingDown = true;
+  console.log(`[strikerlab] Received ${signal} — shutting down gracefully…`);
+
+  const forceTimer = setTimeout(() => {
+    console.error('[strikerlab] Shutdown timed out — forcing exit.');
+    process.exit(1);
+  }, 10_000);
+  forceTimer.unref();
+
+  io.close(() => {
+    httpServer.close((err) => {
+      clearTimeout(forceTimer);
+      if (err) {
+        console.error('[strikerlab] HTTP server close error:', err);
+        process.exit(1);
+      }
+      console.log('[strikerlab] Shutdown complete.');
+      process.exit(0);
+    });
+  });
+}
+
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+
 httpServer.listen(PORT, () => {
-  console.log(`[strikerlab] Socket.IO multiplayer server listening on http://localhost:${PORT}`);
+  console.log(
+    `[strikerlab] Server (${NODE_ENV}) listening on port ${PORT} · CORS allowlist: ${allowedOrigins.join(', ')}`,
+  );
 });

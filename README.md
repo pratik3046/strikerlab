@@ -1,5 +1,42 @@
 # StrikerLab — Carrom Physics Sandbox
 
+## Phase 5 Completed
+
+Hardened the client and multiplayer server for smooth production play and deployment (**static frontend + Render Socket.IO server**), without changing physics math or rules.
+
+### Environment Variables
+| Scope | Variable | Description |
+| --- | --- | --- |
+| Client (`.env.example`) | `VITE_SERVER_URL` | Deployed Socket.IO server URL (blank in dev to use Vite `/socket.io` proxy) |
+| Server (`server/.env.example`) | `PORT` | HTTP / WebSocket listen port (default `3001`, injected by Render) |
+| Server (`server/.env.example`) | `CLIENT_ORIGIN` | Comma-separated CORS origin allowlist (defaults to localhost dev origins when unset) |
+
+### Local Production Preview
+```bash
+npm run build
+npm run build:server
+# Terminal 1
+npm run start:server
+# Terminal 2
+npm run preview
+```
+
+### Deployment (Render + Static Frontend)
+1. **Backend (Render):** Push repo and create a Blueprint from `render.yaml`. Set `CLIENT_ORIGIN` to your deployed frontend URL (e.g., `https://your-app.vercel.app`). Health check uses `/health`.
+2. **Frontend (Vercel / Netlify / Cloudflare Pages):** Build command `npm run build`, output directory `dist`. Set `VITE_SERVER_URL` to your Render service URL.
+
+### Phase 5 Files Added / Updated
+- `.env.example` (new) — documents `VITE_SERVER_URL`
+- `server/.env.example` (new) — documents `PORT` and `CLIENT_ORIGIN`
+- `render.yaml` (new) — Render Blueprint for the Socket.IO server with `/health` check
+- `index.html` (updated) — title, mobile `viewport-fit=cover`, `theme-color`, meta description, inline SVG favicon
+- `package.json` (updated) — added `build:server` and `start:server` scripts
+- `server/tsconfig.json` (updated) — enabled production emit to `server/dist`
+- `server/index.ts` (updated) — strict `CLIENT_ORIGIN` CORS allowlist, enriched `/health` JSON, graceful `SIGINT`/`SIGTERM` shutdown
+- `src/net/socketClient.ts` (updated) — `VITE_SERVER_URL` production URL handling, `vite/client` type reference, exponential reconnect backoff
+- `src/game/GameController.ts` (updated) — `visibilitychange` pause safety, destroyed guard for `ResizeObserver` & RAF loop
+- `src/ui/ErrorBoundary.tsx` (new) — lightweight React error boundary with reload recovery (ready to wrap `<App />`)
+
 ## Phase 4 Completed
 
 Added real-time **online 1v1 multiplayer** (for both `carrom` and `freestyle`) using **shot-vector synchronization**, throttled aim previews (~14 Hz), deterministic post-turn FNV-1a checksum checks, real RTT ping badges, 30 s reconnection tokens, and mutual rematch.
@@ -96,7 +133,7 @@ npm run dev
 
 ### Verification
 - `npx tsc --noEmit` — passed (exit code 0)
-- `npx tsc --noEmit -p server/tsconfig.json` — passed (exit code 0)
+- `npx tsc -p server/tsconfig.json` — passed (exit code 0, emitted `server/dist`)
 - `npm run build` — passed (exit code 0)
 
 ### Controls

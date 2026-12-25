@@ -8,6 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "server": "tsx server/index.ts",
+    "build:server": "tsc -p server/tsconfig.json",
+    "start:server": "tsx server/index.ts",
     "server:typecheck": "tsc --noEmit -p server/tsconfig.json"
   },
   "dependencies": {
