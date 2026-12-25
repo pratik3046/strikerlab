@@ -1,5 +1,6 @@
 import type { QueenStatus } from '../engine/rules/types';
 import type { GameMode, PlayerIndex, PlayType } from '../engine/types';
+import type { OnlineLobbyState } from '../game/GameController';
 
 export interface ScoreboardProps {
   mode: GameMode;
@@ -13,6 +14,7 @@ export interface ScoreboardProps {
   toastMessage: string;
   toastKey: number;
   aiThinking: boolean;
+  online: OnlineLobbyState;
 }
 
 function queenBadgeText(status: QueenStatus, p2Label: string): string {
@@ -42,10 +44,19 @@ export default function Scoreboard({
   toastMessage,
   toastKey,
   aiThinking,
+  online,
 }: ScoreboardProps) {
-  const p1Name = mode === 'carrom' ? 'White' : 'P1';
+  const isOnline = online.active;
+  const p1Base = mode === 'carrom' ? 'White' : 'P1';
   const p2Base = mode === 'carrom' ? 'Black' : 'P2';
-  const p2Name = playType === 'vs-ai' ? `AI (${p2Base})` : p2Base;
+  const p1Name = isOnline && online.yourSeat === 0 ? `${p1Base} (You)` : p1Base;
+  const p2Name = isOnline
+    ? online.yourSeat === 1
+      ? `${p2Base} (You)`
+      : p2Base
+    : playType === 'vs-ai'
+      ? `AI (${p2Base})`
+      : p2Base;
 
   const isQueenPending = queenStatus === 'pending-p0' || queenStatus === 'pending-p1';
   const isQueenCovered = queenStatus === 'covered-p0' || queenStatus === 'covered-p1';
@@ -94,7 +105,7 @@ export default function Scoreboard({
           }`}
         >
           <span className="h-2 w-2 rounded-full bg-rose-500" />
-          <span>{queenBadgeText(queenStatus, playType === 'vs-ai' ? 'AI' : 'P2')}</span>
+          <span>{queenBadgeText(queenStatus, isOnline ? 'P2' : playType === 'vs-ai' ? 'AI' : 'P2')}</span>
         </div>
 
         {/* Player 1 Card */}
@@ -131,7 +142,29 @@ export default function Scoreboard({
           </div>
           <span className="h-2.5 w-2.5 rounded-full border border-white/25 bg-neutral-900" />
         </div>
+
+        {/* Subtle Ping Badge for Online Matches */}
+        {isOnline && online.pingMs !== null && (
+          <div
+            className={`ml-1 rounded-full px-2 py-0.5 font-mono text-[10px] font-medium ${
+              online.pingMs < 75
+                ? 'bg-emerald-500/15 text-emerald-300'
+                : online.pingMs < 150
+                  ? 'bg-amber-500/15 text-amber-300'
+                  : 'bg-rose-500/15 text-rose-300'
+            }`}
+          >
+            {online.pingMs}ms
+          </div>
+        )}
       </div>
+
+      {/* Opponent disconnect grace banner */}
+      {isOnline && !online.opponentConnected && !online.opponentForfeited && (
+        <div className="rounded-full border border-rose-400/50 bg-rose-950/90 px-3 py-1 text-[11px] font-medium text-rose-200 shadow-lg backdrop-blur-md">
+          Opponent disconnected — waiting {online.opponentGraceSeconds}s to reconnect…
+        </div>
+      )}
 
       {/* Transient rule toast */}
       {toastMessage && (

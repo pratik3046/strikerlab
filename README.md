@@ -1,5 +1,39 @@
 # StrikerLab — Carrom Physics Sandbox
 
+## Phase 4 Completed
+
+Added real-time **online 1v1 multiplayer** (for both `carrom` and `freestyle`) using **shot-vector synchronization**, throttled aim previews (~14 Hz), deterministic post-turn FNV-1a checksum checks, real RTT ping badges, 30 s reconnection tokens, and mutual rematch.
+
+### How to Run Online Multiplayer
+```bash
+# Terminal 1 — Multiplayer server (port 3001)
+npm run server
+
+# Terminal 2 — Vite dev server (proxies /socket.io to localhost:3001)
+npm run dev
+```
+
+### Online Room Flow
+1. Host opens **Online 1v1**, picks `Carrom` or `Freestyle`, and clicks **Create Room** to get a 6-character code.
+2. Guest opens **Online 1v1**, enters the room code, and clicks **Join**.
+3. Active player aims locally at 0 ms latency; on release, one compact `{ roomCode, turnId, strikerX, angle, power }` payload is validated by the server and broadcast with `executeAt` for synchronized local physics playback.
+4. Brief disconnects keep the player's seat reserved for `30s` using a `sessionStorage` `playerToken`.
+
+### Phase 4 Files Added / Updated
+- `package.json` (updated) — added `socket.io-client`, `express`, `socket.io`, `cors`, `@types/express`, `@types/cors`, `@types/node`, `tsx`, and `server` / `server:typecheck` scripts
+- `vite.config.ts` (updated) — added `/socket.io` WebSocket dev proxy to `http://localhost:3001`
+- `src/net/protocol.ts` (new) — shared event constants, payload types, and `computeWorldChecksum()`
+- `src/net/socketClient.ts` (new) — typed Socket.IO client wrapper, RTT ping loop, throttled aim previews, and `sessionStorage` reconnect tokens
+- `server/tsconfig.json` (new) — strict TypeScript config covering `server/`, `../src/engine/`, and `../src/net/protocol.ts`
+- `server/types.ts` (new) — typed Socket.IO event contracts
+- `server/roomManager.ts` (new) — 6-char room codes, seat management, shot validation, checksum comparison, mutual rematch, and 30 s disconnect grace timers
+- `server/index.ts` (new) — Express + HTTP + Socket.IO server with `/health` endpoint
+- `src/game/GameController.ts` (updated) — online match lifecycle, throttled aim preview sync, remote shot playback, turn checksum verification, reconnect & forfeit handling
+- `src/ui/StartMenu.tsx` (updated) — added **Online 1v1** tab with **Create Room**, **Copy** code, and **Join** flow
+- `src/ui/Scoreboard.tsx` (updated) — added live RTT ping badge and opponent disconnect countdown banner
+- `src/ui/MatchEndModal.tsx` (updated) — added mutual rematch confirmation state for online matches
+- `src/App.tsx` (updated) — wired online lobby, room code badge, and turn lock indicators
+
 ## Phase 3 Completed
 
 Added the pure TypeScript rules engine for strictly two modes (`carrom` Classic and `freestyle` Points), Local 2-Player pass-and-play, a mode-aware ghost-ball raycast AI (`easy` / `medium` / `hard`), animated AI turns, center coin respawning, and frosted-glass HUD overlays.
@@ -62,6 +96,7 @@ npm run dev
 
 ### Verification
 - `npx tsc --noEmit` — passed (exit code 0)
+- `npx tsc --noEmit -p server/tsconfig.json` — passed (exit code 0)
 - `npm run build` — passed (exit code 0)
 
 ### Controls

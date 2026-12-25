@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_PHYSICS_PARAMS } from './engine/constants';
-import type { MatchConfig, PhysicsParams } from './engine/types';
+import type { GameMode, MatchConfig, PhysicsParams } from './engine/types';
 import { GameController, type HudSnapshot } from './game/GameController';
 import MatchEndModal from './ui/MatchEndModal';
 import Scoreboard from './ui/Scoreboard';
@@ -26,6 +26,21 @@ const INITIAL_HUD: HudSnapshot = {
   aiThinking: false,
   strikerX: 0.5,
   muted: false,
+  online: {
+    active: false,
+    connected: false,
+    roomCode: null,
+    status: 'idle',
+    yourSeat: null,
+    turnId: 0,
+    pingMs: null,
+    opponentConnected: false,
+    opponentGraceSeconds: 0,
+    opponentForfeited: false,
+    error: null,
+    rematchSelfReady: false,
+    rematchOpponentReady: false,
+  },
 };
 
 interface SliderConfig {
@@ -124,6 +139,18 @@ export default function App() {
     controllerRef.current?.startMatch(config);
   };
 
+  const handleCreateOnlineRoom = (mode: GameMode) => {
+    void controllerRef.current?.createOnlineRoom(mode);
+  };
+
+  const handleJoinOnlineRoom = (roomCode: string) => {
+    void controllerRef.current?.joinOnlineRoom(roomCode);
+  };
+
+  const handleClearOnlineError = () => {
+    controllerRef.current?.clearOnlineError();
+  };
+
   const handleRematch = () => {
     controllerRef.current?.rematch();
   };
@@ -154,8 +181,11 @@ export default function App() {
     controllerRef.current?.resetParams();
   };
 
+  const isWaitingForOpponentTurn =
+    hud.online.active && hud.online.yourSeat !== hud.activePlayer;
+
   const sliderDisabled =
-    hud.phase !== 'playing' || !hud.allSleeping || hud.aiThinking;
+    hud.phase !== 'playing' || !hud.allSleeping || hud.aiThinking || isWaitingForOpponentTurn;
 
   return (
     <div className="relative flex h-dvh w-screen flex-col overflow-hidden overscroll-none bg-neutral-950 text-neutral-100 select-none">
@@ -178,6 +208,11 @@ export default function App() {
           <span className="hidden rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-medium tracking-wide text-neutral-300 sm:inline">
             {hud.config.mode === 'carrom' ? 'Classic' : 'Freestyle'}
           </span>
+          {hud.online.active && hud.online.roomCode && (
+            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-widest text-amber-200 ring-1 ring-amber-400/30">
+              {hud.online.roomCode}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2 text-xs">
@@ -198,19 +233,21 @@ export default function App() {
 
           {hud.phase !== 'menu' && (
             <>
-              <button
-                type="button"
-                onClick={handleRematch}
-                className="rounded-md border border-white/15 bg-neutral-900 px-2.5 py-1 text-xs font-medium text-neutral-200 transition hover:border-amber-400/50 hover:text-amber-200"
-              >
-                Reset (R)
-              </button>
+              {!hud.online.active && (
+                <button
+                  type="button"
+                  onClick={handleRematch}
+                  className="rounded-md border border-white/15 bg-neutral-900 px-2.5 py-1 text-xs font-medium text-neutral-200 transition hover:border-amber-400/50 hover:text-amber-200"
+                >
+                  Reset (R)
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleReturnToMenu}
                 className="rounded-md border border-white/15 bg-neutral-900 px-2.5 py-1 text-xs font-medium text-neutral-200 transition hover:border-white/30"
               >
-                Menu
+                {hud.online.active ? 'Leave' : 'Menu'}
               </button>
             </>
           )}
@@ -250,11 +287,20 @@ export default function App() {
             toastMessage={hud.toastMessage}
             toastKey={hud.toastKey}
             aiThinking={hud.aiThinking}
+            online={hud.online}
           />
         )}
 
         {hud.phase === 'menu' && (
-          <StartMenu initialConfig={hud.config} onStart={handleStartMatch} />
+          <StartMenu
+            initialConfig={hud.config}
+            online={hud.online}
+            onStart={handleStartMatch}
+            onCreateOnlineRoom={handleCreateOnlineRoom}
+            onJoinOnlineRoom={handleJoinOnlineRoom}
+            onLeaveOnlineRoom={handleReturnToMenu}
+            onClearOnlineError={handleClearOnlineError}
+          />
         )}
 
         {hud.phase === 'ended' && (
@@ -264,6 +310,7 @@ export default function App() {
             winner={hud.winner}
             scores={hud.scores}
             queenStatus={hud.queenStatus}
+            online={hud.online}
             onRematch={handleRematch}
             onMainMenu={handleReturnToMenu}
           />
@@ -333,7 +380,7 @@ export default function App() {
         </div>
         <span
           className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-            hud.aiThinking
+            hud.aiThinking || isWaitingForOpponentTurn
               ? 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30'
               : hud.allSleeping
                 ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30'
@@ -341,14 +388,18 @@ export default function App() {
           }`}
         >
           {hud.phase === 'menu'
-            ? 'Menu'
+            ? hud.online.status === 'waiting'
+              ? 'Waiting'
+              : 'Menu'
             : hud.phase === 'ended'
               ? 'Finished'
               : hud.aiThinking
                 ? 'AI Turn'
-                : hud.allSleeping
-                  ? 'Ready'
-                  : 'Simulating'}
+                : isWaitingForOpponentTurn
+                  ? 'Opponent'
+                  : hud.allSleeping
+                    ? 'Ready'
+                    : 'Simulating'}
         </span>
       </footer>
     </div>

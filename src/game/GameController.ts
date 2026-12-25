@@ -24,6 +24,7 @@ import { POCKETS } from '../engine/pockets';
 import { getRuleEngine } from '../engine/rules/resolver';
 import type { QueenStatus, RemainingCounts, RuleEngine, RuleState } from '../engine/rules/types';
 import type {
+  GameMode,
   MatchConfig,
   PhysicsParams,
   Piece,
@@ -33,11 +34,35 @@ import type {
 } from '../engine/types';
 import { clamp } from '../engine/vector';
 import { InputController } from '../input/controls';
+import {
+  computeWorldChecksum,
+  type AimPreviewPayload,
+  type OpponentStatusPayload,
+  type RoomStatePayload,
+  type ShotExecutePayload,
+} from '../net/protocol';
+import { SocketClient } from '../net/socketClient';
 import { createBoardCache, type BoardCache } from '../renderer/boardCache';
 import { drawGame, type AimOverlayState, type BoardViewport } from '../renderer/drawGame';
 import { ParticleSystem } from '../renderer/particles';
 
 export type MatchPhase = 'menu' | 'playing' | 'ended';
+
+export interface OnlineLobbyState {
+  active: boolean;
+  connected: boolean;
+  roomCode: string | null;
+  status: 'idle' | 'creating' | 'joining' | 'waiting' | 'playing' | 'ended';
+  yourSeat: PlayerIndex | null;
+  turnId: number;
+  pingMs: number | null;
+  opponentConnected: boolean;
+  opponentGraceSeconds: number;
+  opponentForfeited: boolean;
+  error: string | null;
+  rematchSelfReady: boolean;
+  rematchOpponentReady: boolean;
+}
 
 export interface HudSnapshot {
   phase: MatchPhase;
@@ -55,6 +80,7 @@ export interface HudSnapshot {
   aiThinking: boolean;
   strikerX: number;
   muted: boolean;
+  online: OnlineLobbyState;
 }
 
 export type HudListener = (snapshot: HudSnapshot) => void;
@@ -73,6 +99,24 @@ const DEFAULT_CONFIG: MatchConfig = {
   aiDifficulty: 'medium',
 };
 
+function createIdleOnlineState(): OnlineLobbyState {
+  return {
+    active: false,
+    connected: false,
+    roomCode: null,
+    status: 'idle',
+    yourSeat: null,
+    turnId: 0,
+    pingMs: null,
+    opponentConnected: false,
+    opponentGraceSeconds: 0,
+    opponentForfeited: false,
+    error: null,
+    rematchSelfReady: false,
+    rematchOpponentReady: false,
+  };
+}
+
 export class GameController {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -88,15 +132,22 @@ export class GameController {
   private turnPocketedKinds: PieceKind[] = [];
   private strikerPocketedThisTurn = false;
   private awaitingTurnResolve = false;
+  private lastCommittedTurnId = 0;
   private aiAnim: AiTurnAnim | null = null;
   private aiPendingDelay = 0;
 
   private toastMessage = '';
   private toastKey = 0;
 
+  private online: OnlineLobbyState = createIdleOnlineState();
+  private playerToken: string | null = null;
+  private pendingRemoteShotTimer: ReturnType<typeof setTimeout> | null = null;
+  private disconnectCountdownTimer: ReturnType<typeof setInterval> | null = null;
+
   private sound: SoundEngine;
   private particles: ParticleSystem;
   private input: InputController;
+  private socketClient: SocketClient;
 
   private rafId: number | null = null;
   private lastTimestamp = 0;
@@ -140,20 +191,44 @@ export class GameController {
 
     this.sound = new SoundEngine();
     this.particles = new ParticleSystem();
+    this.socketClient = new SocketClient({
+      onConnect: () => this.handleSocketConnect(),
+      onDisconnect: () => this.handleSocketDisconnect(),
+      onRoomState: (state) => this.handleRoomState(state),
+      onRoomError: (message) => {
+        this.online.error = message;
+        this.pushToast(message);
+        this.emitHud(true);
+      },
+      onOpponentStatus: (status) => this.handleOpponentStatus(status),
+      onShotPreview: (payload) => this.handleRemoteAimPreview(payload),
+      onShotExecute: (payload) => this.handleRemoteShotExecute(payload),
+      onTurnDesync: (payload) => {
+        this.pushToast(payload.message);
+        this.emitHud(true);
+      },
+      onRematchStart: (state) => this.handleRematchStart(state),
+      onPingUpdate: (rttMs) => {
+        this.online.pingMs = rttMs;
+        if (this.online.active) {
+          this.emitHud(true);
+        }
+      },
+    });
+
     this.input = new InputController(this.canvas, this.aim, {
-      canInteract: () =>
-        this.phase === 'playing' &&
-        this.world.allSleeping &&
-        !this.isAiTurn() &&
-        !this.awaitingTurnResolve,
+      canInteract: () => this.canLocalPlayerInteract(),
       getStriker: () => getStriker(this.world),
       isPlacementClear: (x, y) => isStrikerPlacementClear(this.world, x, y),
       clientToBoard: (clientX, clientY) => this.clientToBoard(clientX, clientY),
       onUnlockAudio: () => this.sound.unlock(),
-      onLaunch: (nx, ny, dragRatio) => this.handleLaunch(nx, ny, dragRatio),
-      onBaselineChange: () => this.emitHud(false),
+      onLaunch: (nx, ny, dragRatio) => this.handleLocalRelease(nx, ny, dragRatio),
+      onBaselineChange: () => {
+        this.sendOnlinePreview(false);
+        this.emitHud(false);
+      },
       onResetBoard: () => {
-        if (this.phase !== 'menu') {
+        if (this.phase !== 'menu' && !this.online.active) {
           this.rematch();
         }
       },
@@ -177,45 +252,108 @@ export class GameController {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    this.clearTimers();
     this.resizeObserver.disconnect();
     this.input.destroy();
+    this.socketClient.disconnect();
     this.sound.destroy();
   }
 
   public startMatch(config: MatchConfig): void {
+    this.leaveOnlineRoomIfActive();
     this.sound.unlock();
     this.config = { ...config };
-    this.ruleEngine = getRuleEngine(this.config.mode);
-    this.ruleState = this.ruleEngine.createInitialState();
-    this.world = createInitialWorld(this.config.mode);
+    this.resetSimulationState(config.mode);
     this.phase = 'playing';
-    this.turnPocketedKinds = [];
-    this.strikerPocketedThisTurn = false;
-    this.awaitingTurnResolve = false;
-    this.aiAnim = null;
-    this.aiPendingDelay = 0;
-    this.accumulator = 0;
-    this.input.cancelDrag();
-    this.particles.reset();
-    this.placeStrikerOnBaseline(this.ruleState.activePlayer, BOARD_HALF);
     this.pushToast(this.ruleState.lastMessage);
     this.emitHud(true);
   }
 
+  public async createOnlineRoom(mode: GameMode): Promise<void> {
+    this.sound.unlock();
+    this.clearTimers();
+    this.config = { ...this.config, mode };
+    this.online = {
+      ...createIdleOnlineState(),
+      active: true,
+      connected: this.socketClient.isConnected(),
+      status: 'creating',
+    };
+    this.emitHud(true);
+
+    const res = await this.socketClient.createRoom(mode);
+    if (!res.ok) {
+      this.online.status = 'idle';
+      this.online.active = false;
+      this.online.error = res.error;
+      this.emitHud(true);
+      return;
+    }
+    this.playerToken = res.state.playerToken;
+    this.applyRoomState(res.state);
+  }
+
+  public async joinOnlineRoom(roomCode: string): Promise<void> {
+    this.sound.unlock();
+    this.clearTimers();
+    const cleaned = roomCode.trim().toUpperCase();
+    if (cleaned.length !== 6) {
+      this.online = {
+        ...this.online,
+        error: 'Enter a valid 6-character room code.',
+      };
+      this.emitHud(true);
+      return;
+    }
+
+    this.online = {
+      ...createIdleOnlineState(),
+      active: true,
+      connected: this.socketClient.isConnected(),
+      status: 'joining',
+    };
+    this.emitHud(true);
+
+    const res = await this.socketClient.joinRoom(cleaned);
+    if (!res.ok) {
+      this.online.status = 'idle';
+      this.online.active = false;
+      this.online.error = res.error;
+      this.emitHud(true);
+      return;
+    }
+    this.playerToken = res.state.playerToken;
+    this.applyRoomState(res.state);
+  }
+
+  public clearOnlineError(): void {
+    if (this.online.error !== null) {
+      this.online.error = null;
+      this.emitHud(true);
+    }
+  }
+
   public rematch(): void {
+    if (this.online.active && this.online.roomCode) {
+      this.online.rematchSelfReady = true;
+      this.socketClient.requestRematch(this.online.roomCode);
+      this.pushToast('Rematch requested — waiting for opponent');
+      this.emitHud(true);
+      return;
+    }
     this.startMatch(this.config);
   }
 
   public returnToMenu(): void {
+    this.leaveOnlineRoomIfActive();
+    this.clearTimers();
     this.phase = 'menu';
     this.aiAnim = null;
     this.aiPendingDelay = 0;
     this.awaitingTurnResolve = false;
     this.input.cancelDrag();
     this.particles.reset();
-    this.world = createInitialWorld(this.config.mode);
-    this.ruleEngine = getRuleEngine(this.config.mode);
-    this.ruleState = this.ruleEngine.createInitialState();
+    this.resetSimulationState(this.config.mode);
     this.toastMessage = '';
     this.emitHud(true);
   }
@@ -232,7 +370,7 @@ export class GameController {
   }
 
   public setStrikerPositionNormalized(t: number): void {
-    if (this.phase !== 'playing' || !this.world.allSleeping || this.isAiTurn()) {
+    if (!this.canLocalPlayerInteract()) {
       return;
     }
     const clampedT = clamp(t, 0, 1);
@@ -242,6 +380,7 @@ export class GameController {
     striker.x = x;
     striker.y = baselineY;
     this.aim.placementValid = isStrikerPlacementClear(this.world, striker.x, striker.y);
+    this.sendOnlinePreview(false);
     this.emitHud(true);
   }
 
@@ -257,12 +396,249 @@ export class GameController {
     return this.params;
   }
 
+  private clearTimers(): void {
+    if (this.pendingRemoteShotTimer !== null) {
+      clearTimeout(this.pendingRemoteShotTimer);
+      this.pendingRemoteShotTimer = null;
+    }
+    if (this.disconnectCountdownTimer !== null) {
+      clearInterval(this.disconnectCountdownTimer);
+      this.disconnectCountdownTimer = null;
+    }
+  }
+
+  private leaveOnlineRoomIfActive(): void {
+    if (this.online.active && this.online.roomCode) {
+      this.socketClient.leaveRoom(this.online.roomCode);
+    }
+    this.online = createIdleOnlineState();
+    this.playerToken = null;
+  }
+
+  private resetSimulationState(mode: GameMode): void {
+    this.ruleEngine = getRuleEngine(mode);
+    this.ruleState = this.ruleEngine.createInitialState();
+    this.world = createInitialWorld(mode);
+    this.turnPocketedKinds = [];
+    this.strikerPocketedThisTurn = false;
+    this.awaitingTurnResolve = false;
+    this.aiAnim = null;
+    this.aiPendingDelay = 0;
+    this.accumulator = 0;
+    this.input.cancelDrag();
+    this.particles.reset();
+    this.placeStrikerOnBaseline(this.ruleState.activePlayer, BOARD_HALF);
+  }
+
+  private canLocalPlayerInteract(): boolean {
+    if (this.phase !== 'playing' || !this.world.allSleeping || this.awaitingTurnResolve) {
+      return false;
+    }
+    if (this.online.active) {
+      return (
+        this.online.status === 'playing' &&
+        this.online.opponentConnected &&
+        this.online.yourSeat === this.ruleState.activePlayer &&
+        this.pendingRemoteShotTimer === null
+      );
+    }
+    return !this.isAiTurn();
+  }
+
+  private handleSocketConnect(): void {
+    this.online.connected = true;
+    // Automatically reclaim seat after a brief Wi-Fi drop or transport reconnect
+    if (this.online.active && this.online.roomCode && this.playerToken) {
+      void this.socketClient.reconnectRoom(this.online.roomCode, this.playerToken).then((res) => {
+        if (res.ok) {
+          this.applyRoomState(res.state);
+          this.pushToast('Reconnected to match');
+        } else {
+          this.online.error = res.error;
+        }
+        this.emitHud(true);
+      });
+    } else {
+      this.emitHud(true);
+    }
+  }
+
+  private handleSocketDisconnect(): void {
+    this.online.connected = false;
+    if (this.online.active) {
+      this.pushToast('Connection lost — reconnecting…');
+      this.emitHud(true);
+    }
+  }
+
+  private handleRoomState(state: RoomStatePayload): void {
+    this.applyRoomState(state);
+  }
+
+  private applyRoomState(state: RoomStatePayload): void {
+    const prevStatus = this.online.status;
+    const yourSeat = state.yourSeat;
+    const oppSeat = state.seats[yourSeat === 0 ? 1 : 0];
+    const mySeat = state.seats[yourSeat];
+
+    this.online = {
+      ...this.online,
+      active: true,
+      connected: this.socketClient.isConnected(),
+      roomCode: state.roomCode,
+      status: state.status,
+      yourSeat,
+      turnId: state.turnId,
+      opponentConnected: oppSeat.connected,
+      opponentGraceSeconds: oppSeat.connected ? 0 : this.online.opponentGraceSeconds,
+      error: null,
+      rematchSelfReady: mySeat.rematchReady,
+      rematchOpponentReady: oppSeat.rematchReady,
+    };
+
+    if (state.status === 'playing' && prevStatus !== 'playing' && this.phase === 'menu') {
+      this.config = { ...this.config, mode: state.mode };
+      this.resetSimulationState(state.mode);
+      this.phase = 'playing';
+      const roleLabel = yourSeat === 0 ? 'You are Player 1 (White)' : 'You are Player 2 (Black)';
+      this.pushToast(`Match started · ${roleLabel}`);
+    }
+
+    this.emitHud(true);
+  }
+
+  private handleRematchStart(state: RoomStatePayload): void {
+    this.clearTimers();
+    this.config = { ...this.config, mode: state.mode };
+    this.online.status = 'playing';
+    this.online.turnId = state.turnId;
+    this.online.rematchSelfReady = false;
+    this.online.rematchOpponentReady = false;
+    this.online.opponentForfeited = false;
+    this.resetSimulationState(state.mode);
+    this.phase = 'playing';
+    this.pushToast('Rematch started!');
+    this.emitHud(true);
+  }
+
+  private handleOpponentStatus(status: OpponentStatusPayload): void {
+    this.online.opponentConnected = status.connected;
+    this.online.opponentGraceSeconds = status.graceSeconds;
+    this.online.opponentForfeited = status.forfeited;
+
+    if (this.disconnectCountdownTimer !== null) {
+      clearInterval(this.disconnectCountdownTimer);
+      this.disconnectCountdownTimer = null;
+    }
+
+    if (status.forfeited) {
+      this.pushToast('Opponent left the match');
+      if (this.phase === 'playing' && this.online.yourSeat !== null) {
+        this.ruleState.matchOver = true;
+        this.ruleState.winner = this.online.yourSeat;
+        this.phase = 'ended';
+      }
+      this.emitHud(true);
+      return;
+    }
+
+    if (!status.connected && status.graceSeconds > 0) {
+      this.pushToast(`Opponent disconnected (${status.graceSeconds}s to reconnect)`);
+      this.disconnectCountdownTimer = setInterval(() => {
+        if (this.online.opponentGraceSeconds > 1) {
+          this.online.opponentGraceSeconds -= 1;
+          this.emitHud(true);
+        } else if (this.disconnectCountdownTimer !== null) {
+          clearInterval(this.disconnectCountdownTimer);
+          this.disconnectCountdownTimer = null;
+        }
+      }, 1000);
+    } else if (status.connected) {
+      this.pushToast('Opponent reconnected!');
+    }
+
+    this.emitHud(true);
+  }
+
+  private sendOnlinePreview(force: boolean): void {
+    if (!this.online.active || !this.online.roomCode || !this.canLocalPlayerInteract()) {
+      return;
+    }
+    const striker = getStriker(this.world);
+    const angle = this.aim.isAiming ? Math.atan2(this.aim.pullY, this.aim.pullX) : -Math.PI / 2;
+    this.socketClient.sendAimPreview(
+      {
+        roomCode: this.online.roomCode,
+        strikerX: striker.x,
+        angle,
+        power: this.aim.isAiming ? this.aim.dragRatio : 0,
+        isAiming: this.aim.isAiming,
+      },
+      force,
+    );
+  }
+
+  private handleRemoteAimPreview(payload: AimPreviewPayload): void {
+    if (!this.online.active || this.online.yourSeat === this.ruleState.activePlayer) {
+      return;
+    }
+    const striker = getStriker(this.world);
+    const baselineY = this.getBaselineYForPlayer(this.ruleState.activePlayer);
+    striker.x = clamp(payload.strikerX, STRIKER_MIN_X, STRIKER_MAX_X);
+    striker.y = baselineY;
+
+    this.aim.isAiming = payload.isAiming;
+    this.aim.isDraggingBaseline = !payload.isAiming;
+    this.aim.placementValid = true;
+    this.aim.dragRatio = clamp(payload.power, 0, 1);
+    this.aim.pullX = Math.cos(payload.angle) * this.aim.dragRatio * MAX_DRAG_DISTANCE;
+    this.aim.pullY = Math.sin(payload.angle) * this.aim.dragRatio * MAX_DRAG_DISTANCE;
+  }
+
+  private handleRemoteShotExecute(payload: ShotExecutePayload): void {
+    if (!this.online.active) {
+      return;
+    }
+    if (this.pendingRemoteShotTimer !== null) {
+      clearTimeout(this.pendingRemoteShotTimer);
+      this.pendingRemoteShotTimer = null;
+    }
+
+    const execute = () => {
+      this.pendingRemoteShotTimer = null;
+      this.lastCommittedTurnId = payload.turnId;
+      this.online.turnId = payload.turnId + 1;
+
+      const baselineY = this.getBaselineYForPlayer(payload.player);
+      const striker = getStriker(this.world);
+      striker.x = clamp(payload.strikerX, STRIKER_MIN_X, STRIKER_MAX_X);
+      striker.y = baselineY;
+
+      this.aim.isAiming = false;
+      this.aim.isDraggingBaseline = false;
+      this.aim.pullX = 0;
+      this.aim.pullY = 0;
+      this.aim.dragRatio = 0;
+
+      const nx = Math.cos(payload.angle);
+      const ny = Math.sin(payload.angle);
+      this.executeShot(nx, ny, payload.power);
+    };
+
+    const delayMs = payload.executeAt - Date.now();
+    if (delayMs > 4 && delayMs < 250) {
+      this.pendingRemoteShotTimer = setTimeout(execute, delayMs);
+    } else {
+      execute();
+    }
+  }
+
   private getBaselineYForPlayer(player: PlayerIndex): number {
     return player === 0 ? STRIKER_BASELINE_Y : BASELINE_CENTER_OFFSET;
   }
 
   private isAiTurn(): boolean {
-    return this.config.playType === 'vs-ai' && this.ruleState.activePlayer === 1;
+    return !this.online.active && this.config.playType === 'vs-ai' && this.ruleState.activePlayer === 1;
   }
 
   private pushToast(message: string): void {
@@ -288,7 +664,24 @@ export class GameController {
     this.aim.placementValid = isStrikerPlacementClear(this.world, safeX, baselineY);
   }
 
-  private handleLaunch(nx: number, ny: number, dragRatio: number): void {
+  private handleLocalRelease(nx: number, ny: number, dragRatio: number): void {
+    if (this.online.active && this.online.roomCode) {
+      const striker = getStriker(this.world);
+      const angle = Math.atan2(ny, nx);
+      this.socketClient.sendShotCommit({
+        roomCode: this.online.roomCode,
+        turnId: this.online.turnId,
+        strikerX: striker.x,
+        angle,
+        power: clamp(dragRatio, 0.06, 1),
+      });
+      return;
+    }
+
+    this.executeShot(nx, ny, dragRatio);
+  }
+
+  private executeShot(nx: number, ny: number, dragRatio: number): void {
     const striker = getStriker(this.world);
     const power = Math.pow(dragRatio, 1.15);
     const speed = power * this.params.maxLaunchSpeed;
@@ -328,7 +721,6 @@ export class GameController {
   }
 
   private respawnCoinAtCenter(kind: 'white' | 'black' | 'queen'): void {
-    // Find a pocketed piece of matching kind to return cleanly to the board
     let target: Piece | null = null;
     for (let i = 0; i < this.world.pieces.length; i++) {
       const p = this.world.pieces[i];
@@ -341,7 +733,6 @@ export class GameController {
       return;
     }
 
-    // Spiral search from board center to find the closest non-overlapping spot
     let placeX = BOARD_HALF;
     let placeY = BOARD_HALF;
     if (!this.isSpotClear(target.id, target.radius, placeX, placeY)) {
@@ -403,12 +794,23 @@ export class GameController {
       remaining,
     );
 
-    // Respawn returned Queen or penalty/due coins
     for (let i = 0; i < outcome.respawns.length; i++) {
       this.respawnCoinAtCenter(outcome.respawns[i].kind);
     }
 
     this.pushToast(this.ruleState.lastMessage);
+
+    // Send deterministic checksum to verify zero drift in online matches
+    if (this.online.active && this.online.roomCode) {
+      this.socketClient.sendTurnChecksum({
+        roomCode: this.online.roomCode,
+        turnId: this.lastCommittedTurnId,
+        checksum: computeWorldChecksum(this.world),
+        activePlayer: outcome.nextPlayer,
+        scores: [this.ruleState.scores[0], this.ruleState.scores[1]],
+        matchOver: outcome.matchOver,
+      });
+    }
 
     if (outcome.matchOver) {
       this.phase = 'ended';
@@ -426,7 +828,12 @@ export class GameController {
   }
 
   private updateAi(dt: number): void {
-    if (this.phase !== 'playing' || !this.isAiTurn() || !this.world.allSleeping || this.awaitingTurnResolve) {
+    if (
+      this.phase !== 'playing' ||
+      !this.isAiTurn() ||
+      !this.world.allSleeping ||
+      this.awaitingTurnResolve
+    ) {
       return;
     }
 
@@ -484,13 +891,12 @@ export class GameController {
       return;
     }
 
-    // Fire the AI shot
     this.aim.isAiming = false;
     this.aim.isDraggingBaseline = false;
     this.aim.pullX = 0;
     this.aim.pullY = 0;
     this.aim.dragRatio = 0;
-    this.handleLaunch(plan.dirX, plan.dirY, plan.powerRatio);
+    this.executeShot(plan.dirX, plan.dirY, plan.powerRatio);
   }
 
   private processWorldEvents(): void {
@@ -663,6 +1069,10 @@ export class GameController {
         }
       }
 
+      if (this.aim.isAiming && this.online.active && this.canLocalPlayerInteract()) {
+        this.sendOnlinePreview(false);
+      }
+
       this.particles.update(rawDt);
 
       if (this.awaitingTurnResolve && this.world.allSleeping) {
@@ -712,6 +1122,7 @@ export class GameController {
       aiThinking: this.phase === 'playing' && this.isAiTurn() && this.world.allSleeping,
       strikerX: (striker.x - STRIKER_MIN_X) / (STRIKER_MAX_X - STRIKER_MIN_X),
       muted: this.sound.isMuted(),
+      online: { ...this.online },
     });
   }
 }
