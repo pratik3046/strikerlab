@@ -15,6 +15,10 @@ export interface AimOverlayState {
   pullX: number;
   pullY: number;
   dragRatio: number;
+  /** Smoothly interpolated striker X used only for rendering during baseline coin hops. */
+  visualStrikerX?: number;
+  /** Subtle elevation progress (0..1) while gliding over a blocking coin. */
+  toggleLift?: number;
 }
 
 export interface BoardViewport {
@@ -1215,6 +1219,11 @@ export function drawGame(
   }
 
   // 3. Aim guide overlay & ready halo (isolated state)
+  const useVisualStriker =
+    world.allSleeping && striker && striker.active && !striker.pocketed && aim.visualStrikerX !== undefined;
+  const strikerDrawX = useVisualStriker ? aim.visualStrikerX! : striker ? striker.x : 0;
+  const strikerLift = useVisualStriker ? Math.max(0, Math.min(1, aim.toggleLift ?? 0)) : 0;
+
   ctx.save();
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
@@ -1226,7 +1235,7 @@ export function drawGame(
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
       ctx.beginPath();
-      ctx.arc(striker.x, striker.y, striker.radius + 5.2, 0, Math.PI * 2);
+      ctx.arc(strikerDrawX, striker.y, striker.radius * (1 + strikerLift * 0.035) + 5.2, 0, Math.PI * 2);
       if (!aim.placementValid) {
         ctx.strokeStyle = '#E11D2A';
         ctx.lineWidth = 2.8;
@@ -1253,16 +1262,19 @@ export function drawGame(
       continue;
     }
     const isStriker = p.id === strikerId;
-    const scaleFactor = (p.radius / STRIKER_RADIUS) * (isStriker ? 1.12 : 1.1);
+    const px = isStriker && useVisualStriker ? strikerDrawX : p.x;
+    const liftBoost = isStriker ? strikerLift : 0;
+    const scaleFactor =
+      (p.radius / STRIKER_RADIUS) * (isStriker ? 1.12 + liftBoost * 0.08 : 1.1);
     const half = shadowRect.halfLogical * scaleFactor;
-    const offsetMult = isStriker ? 1.2 : 0.9;
+    const offsetMult = isStriker ? 1.2 + liftBoost * 0.55 : 0.9;
     ctx.drawImage(
       atlasCanvas,
       shadowRect.sx,
       shadowRect.sy,
       shadowRect.sw,
       shadowRect.sh,
-      p.x + LIGHT_SHADOW_DX * offsetMult - half,
+      px + LIGHT_SHADOW_DX * offsetMult - half,
       p.y + LIGHT_SHADOW_DY * offsetMult - half,
       half * 2,
       half * 2,
@@ -1282,7 +1294,7 @@ export function drawGame(
         bounceRect.sy,
         bounceRect.sw,
         bounceRect.sh,
-        p.x + LIGHT_SHADOW_DX * 0.4 - bh,
+        px + LIGHT_SHADOW_DX * 0.4 - bh,
         p.y + LIGHT_SHADOW_DY * 0.4 - bh,
         bh * 2,
         bh * 2,
@@ -1365,7 +1377,8 @@ export function drawGame(
   if (striker && striker.active && !striker.pocketed) {
     const rect = atlas.rects.striker;
     const specRect = atlas.rects.strikerSpec;
-    const half = rect.halfLogical;
+    const liftScale = 1 + strikerLift * 0.035;
+    const half = rect.halfLogical * liftScale;
 
     ctx.save();
     ctx.globalAlpha = 1;
@@ -1374,7 +1387,7 @@ export function drawGame(
     ctx.imageSmoothingQuality = 'high';
     if (striker.angle !== 0) {
       ctx.save();
-      ctx.translate(striker.x, striker.y);
+      ctx.translate(strikerDrawX, striker.y);
       ctx.rotate(striker.angle);
       ctx.drawImage(atlasCanvas, rect.sx, rect.sy, rect.sw, rect.sh, -half, -half, half * 2, half * 2);
       ctx.restore();
@@ -1385,7 +1398,7 @@ export function drawGame(
         rect.sy,
         rect.sw,
         rect.sh,
-        striker.x - half,
+        strikerDrawX - half,
         striker.y - half,
         half * 2,
         half * 2,
@@ -1399,7 +1412,7 @@ export function drawGame(
       specRect.sy,
       specRect.sw,
       specRect.sh,
-      striker.x - half,
+      strikerDrawX - half,
       striker.y - half,
       half * 2,
       half * 2,

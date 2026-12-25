@@ -177,7 +177,14 @@ export class GameController {
     pullX: 0,
     pullY: 0,
     dragRatio: 0,
+    visualStrikerX: BOARD_HALF,
+    toggleLift: 0,
   };
+
+  private visualStrikerX = BOARD_HALF;
+  private isToggling = false;
+  private toggleStartDist = 1;
+  private toggleLift = 0;
 
   private resizeObserver: ResizeObserver;
   private onHudUpdate: HudListener;
@@ -757,7 +764,52 @@ export class GameController {
     striker.active = true;
     striker.pocketed = false;
     striker.pocketIndex = -1;
+    this.snapVisualStriker(safeX);
     this.syncStrikerBlocked(true);
+  }
+
+  private snapVisualStriker(x: number): void {
+    const clampedX = clamp(x, STRIKER_MIN_X, STRIKER_MAX_X);
+    this.visualStrikerX = clampedX;
+    this.isToggling = false;
+    this.toggleStartDist = 1;
+    this.toggleLift = 0;
+    this.aim.visualStrikerX = clampedX;
+    this.aim.toggleLift = 0;
+  }
+
+  private updateVisualStriker(dt: number): void {
+    if (this.phase !== 'playing' || !this.world.allSleeping || this.awaitingTurnResolve) {
+      return;
+    }
+    const striker = getStriker(this.world);
+    const targetX = clamp(striker.x, STRIKER_MIN_X, STRIKER_MAX_X);
+    const diff = targetX - this.visualStrikerX;
+    const absDiff = Math.abs(diff);
+
+    // Trigger a brisk ease-out hop only when jumping past a blocking coin
+    if (absDiff > 6 && !this.isToggling) {
+      this.isToggling = true;
+      this.toggleStartDist = absDiff;
+    }
+
+    if (this.isToggling) {
+      const factor = 1 - Math.exp(-18 * dt);
+      this.visualStrikerX = clamp(this.visualStrikerX + diff * factor, STRIKER_MIN_X, STRIKER_MAX_X);
+      const remaining = Math.abs(targetX - this.visualStrikerX);
+      if (remaining < 0.35) {
+        this.snapVisualStriker(targetX);
+        return;
+      }
+      const progress = clamp(1 - remaining / Math.max(6, this.toggleStartDist), 0, 1);
+      this.toggleLift = Math.sin(progress * Math.PI);
+    } else {
+      this.visualStrikerX = targetX;
+      this.toggleLift = 0;
+    }
+
+    this.aim.visualStrikerX = this.visualStrikerX;
+    this.aim.toggleLift = this.toggleLift;
   }
 
   private syncStrikerBlocked(skipEmit: boolean): boolean {
@@ -812,6 +864,7 @@ export class GameController {
     this.strikerPocketedThisTurn = false;
     this.awaitingTurnResolve = true;
     this.aiAnim = null;
+    this.snapVisualStriker(striker.x);
 
     launchStriker(this.world, nx * speed, ny * speed);
 
@@ -1312,6 +1365,8 @@ export class GameController {
         this.updateTurnTimer(rawDt);
         this.updateAi(rawDt);
       }
+
+      this.updateVisualStriker(rawDt);
 
       drawGame(
         this.ctx,

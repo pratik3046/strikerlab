@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 
 interface StrikerDraggerProps {
   /** Normalized striker baseline position in [0, 1]. */
@@ -29,6 +29,29 @@ export default function StrikerDragger({
   const [dragging, setDragging] = useState(false);
 
   const clamped = Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0.5;
+  const prevValueRef = useRef(clamped);
+  const [jumping, setJumping] = useState(false);
+  const jumpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const delta = Math.abs(clamped - prevValueRef.current);
+    prevValueRef.current = clamped;
+    // Animate the knob only on a coin-hop jump, never during normal 1:1 sliding
+    if (delta > 0.025) {
+      setJumping(true);
+      if (jumpTimerRef.current) clearTimeout(jumpTimerRef.current);
+      jumpTimerRef.current = setTimeout(() => {
+        setJumping(false);
+        jumpTimerRef.current = null;
+      }, 150);
+    }
+  }, [clamped]);
+
+  useEffect(() => {
+    return () => {
+      if (jumpTimerRef.current) clearTimeout(jumpTimerRef.current);
+    };
+  }, []);
 
   const updateFromClientX = (clientX: number) => {
     const track = trackRef.current;
@@ -134,6 +157,7 @@ export default function StrikerDragger({
           }`}
           style={{
             left: `calc(18px + ${clamped} * (100% - 36px))`,
+            transition: jumping ? 'left 140ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none',
             width: 'clamp(34px, 7.5vw, 44px)',
             height: 'clamp(34px, 7.5vw, 44px)',
             background:

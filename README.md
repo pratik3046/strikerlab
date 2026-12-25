@@ -179,7 +179,7 @@ All rendering improvements preserve 1:1 physics silhouettes and keep zero change
 
 - **Scoreboard & Wood-Track Striker Dragger (`src/ui/Scoreboard.tsx`, `src/ui/StrikerDragger.tsx`, `src/App.tsx`):**
   - Symmetrical `grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]` header with `overflow-hidden`, `min-w-0` columns, fixed square avatar tiles (`w-9 h-9 sm:w-11 sm:h-11 md:w-12 md:h-12`), pinned inner countdown rings, and wrapping center status text (`max-w-[38vw] sm:max-w-[220px]`), locked to `--board-size` via `ResizeObserver` in a normal vertical flex flow so avatars and badges never overflow on narrow screens.
-  - Replaced plain range inputs with a tactile recessed satin hardwood capsule track and oversized ivory striker knob driven directly by Pointer Events (`48px` vertical touch target).
+  - Replaced plain range inputs with a tactile recessed satin hardwood capsule track and oversized ivory striker knob driven directly by Pointer Events (`48px` vertical touch target), with exact clear-side interval snapping (`resolveLegalStrikerX`) and a brisk ease-out glide/lift animation (`visualStrikerX` / `toggleLift`) when hopping across baseline coins.
 - **Luxury Clubroom Navbar & Shell (`src/App.tsx`):**
   - Single-row `h-12` walnut/brass/ivory/emerald navbar with `shrink-0 whitespace-nowrap` (zero overlap from `320px` to ultrawide), miniature 8-point compass striker emblem, `STRIKERLAB` wordmark, mode pill, and responsive icon+label controls (`Audio`, `Reset`, `Physics`, `Menu / Leave`).
 - **15-Second Shot Timer & Physics Tuning Modal (`src/net/protocol.ts`, `src/ui/PhysicsModal.tsx`):**
