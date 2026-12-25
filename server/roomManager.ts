@@ -1,12 +1,19 @@
 import { randomBytes } from 'node:crypto';
 import { STRIKER_MAX_X, STRIKER_MIN_X } from '../src/engine/constants';
 import { getRuleEngine } from '../src/engine/rules/resolver';
-import type { GameMode, PlayerIndex } from '../src/engine/types';
-import type { RoomStatePayload, ShotCommitPayload, TurnChecksumPayload } from '../src/net/protocol';
+import type { CoinColor, GameMode, PlayerIndex } from '../src/engine/types';
+import {
+  TURN_TIME_LIMIT_MS,
+  type RoomStatePayload,
+  type ShotCommitPayload,
+  type TurnChecksumPayload,
+  type TurnTimeoutPayload,
+} from '../src/net/protocol';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_LENGTH = 6;
 export const RECONNECT_GRACE_MS = 30_000;
+const SHOT_LATE_GRACE_MS = 500;
 const EMPTY_ROOM_TTL_MS = 10 * 60_000;
 
 export interface SeatRecord {
@@ -27,9 +34,12 @@ export interface TurnChecksumEntry {
 export interface RoomRecord {
   code: string;
   mode: GameMode;
+  player0Color: CoinColor;
   status: 'waiting' | 'playing' | 'ended';
   turnId: number;
   activePlayer: PlayerIndex;
+  turnEndsAt: number | null;
+  turnTimer: ReturnType<typeof setTimeout> | null;
   seats: [SeatRecord, SeatRecord | null];
   checksums: Map<number, TurnChecksumEntry>;
   createdAt: number;
@@ -73,20 +83,28 @@ export class RoomManager {
     return this.rooms.get(code.trim().toUpperCase());
   }
 
-  public createRoom(mode: GameMode, socketId: string): { room: RoomRecord; seat: SeatRecord } {
+  public createRoom(
+    mode: GameMode,
+    socketId: string,
+    preferredColor: CoinColor = 'white',
+  ): { room: RoomRecord; seat: SeatRecord } {
     this.cleanupStaleRooms();
     const safeMode: GameMode = mode === 'freestyle' ? 'freestyle' : 'carrom';
+    const safeColor: CoinColor = preferredColor === 'black' ? 'black' : 'white';
     const code = generateRoomCode(this.rooms);
     const ruleEngine = getRuleEngine(safeMode);
-    const initialRules = ruleEngine.createInitialState();
+    const initialRules = ruleEngine.createInitialState(safeColor);
 
     const host = createSeat(0, socketId);
     const room: RoomRecord = {
       code,
       mode: safeMode,
+      player0Color: safeColor,
       status: 'waiting',
       turnId: 0,
       activePlayer: initialRules.activePlayer,
+      turnEndsAt: null,
+      turnTimer: null,
       seats: [host, null],
       checksums: new Map(),
       createdAt: Date.now(),
@@ -163,6 +181,12 @@ export class RoomManager {
     ) {
       return { ok: false };
     }
+    if (
+      room.turnEndsAt !== null &&
+      Date.now() > room.turnEndsAt + SHOT_LATE_GRACE_MS
+    ) {
+      return { ok: false };
+    }
     if (payload.power < 0.05 || payload.power > 1.01) {
       return { ok: false };
     }
@@ -174,7 +198,52 @@ export class RoomManager {
     return { ok: true, normalized: { strikerX, angle: payload.angle, power } };
   }
 
+  public clearTurnTimer(room: RoomRecord): void {
+    if (room.turnTimer) {
+      clearTimeout(room.turnTimer);
+      room.turnTimer = null;
+    }
+    room.turnEndsAt = null;
+  }
+
+  public startTurnTimer(
+    room: RoomRecord,
+    onTimeout: (payload: TurnTimeoutPayload) => void,
+  ): void {
+    this.clearTurnTimer(room);
+    if (room.status !== 'playing') {
+      return;
+    }
+    const deadline = Date.now() + TURN_TIME_LIMIT_MS;
+    room.turnEndsAt = deadline;
+    const expectedTurnId = room.turnId;
+
+    room.turnTimer = setTimeout(() => {
+      room.turnTimer = null;
+      if (room.status !== 'playing' || room.turnId !== expectedTurnId) {
+        return;
+      }
+      const timedOutPlayer = room.activePlayer;
+      const nextPlayer: PlayerIndex = timedOutPlayer === 0 ? 1 : 0;
+      room.activePlayer = nextPlayer;
+      room.turnId += 1;
+      const nextDeadline = Date.now() + TURN_TIME_LIMIT_MS;
+      room.turnEndsAt = nextDeadline;
+      room.lastActivityAt = Date.now();
+
+      onTimeout({
+        turnId: room.turnId,
+        timedOutPlayer,
+        nextPlayer,
+        turnEndsAt: nextDeadline,
+      });
+
+      this.startTurnTimer(room, onTimeout);
+    }, TURN_TIME_LIMIT_MS + SHOT_LATE_GRACE_MS);
+  }
+
   public advanceTurnAfterCommit(room: RoomRecord): number {
+    this.clearTurnTimer(room);
     const committedTurnId = room.turnId;
     room.turnId += 1;
     room.lastActivityAt = Date.now();
@@ -269,6 +338,7 @@ export class RoomManager {
     if (!room) {
       return;
     }
+    this.clearTurnTimer(room);
     for (const s of room.seats) {
       if (s?.graceTimer) {
         clearTimeout(s.graceTimer);
@@ -285,9 +355,11 @@ export class RoomManager {
       mode: room.mode,
       status: room.status,
       yourSeat: seat,
+      player0Color: room.player0Color,
       playerToken: me ? me.token : '',
       turnId: room.turnId,
       activePlayer: room.activePlayer,
+      turnEndsAt: room.turnEndsAt,
       seats: [
         {
           seat: 0,

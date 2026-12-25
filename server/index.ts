@@ -94,6 +94,17 @@ app.get('/health', (_req, res) => {
   });
 });
 
+function broadcastTurnTimeout(roomCode: string): void {
+  const room = rooms.getRoom(roomCode);
+  if (!room) {
+    return;
+  }
+  rooms.startTurnTimer(room, (payload) => {
+    io.to(roomCode).emit(SOCKET_EVENTS.TURN_TIMEOUT, payload);
+    emitRoomStateToAll(roomCode);
+  });
+}
+
 function emitRoomStateToAll(roomCode: string): void {
   const room = rooms.getRoom(roomCode);
   if (!room) {
@@ -122,7 +133,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on(SOCKET_EVENTS.ROOM_CREATE, (payload, ack) => {
-    const { room, seat } = rooms.createRoom(payload.mode, socket.id);
+    const { room, seat } = rooms.createRoom(payload.mode, socket.id, payload.preferredColor);
     socket.data.roomCode = room.code;
     socket.data.seat = seat.seat;
     socket.data.playerToken = seat.token;
@@ -142,6 +153,7 @@ io.on('connection', (socket) => {
     socket.data.playerToken = seat.token;
     void socket.join(room.code);
     ack({ ok: true, state: rooms.serializeForSeat(room, seat.seat) });
+    broadcastTurnTimeout(room.code);
     emitRoomStateToAll(room.code);
   });
 
@@ -229,6 +241,11 @@ io.on('connection', (socket) => {
           message: 'Board checksum mismatch detected between peers.',
         });
       }
+      if (room.status === 'playing') {
+        broadcastTurnTimeout(room.code);
+      } else {
+        rooms.clearTurnTimer(room);
+      }
       emitRoomStateToAll(room.code);
     }
   });
@@ -241,6 +258,7 @@ io.on('connection', (socket) => {
     }
     const startNow = rooms.requestRematch(room, seat);
     if (startNow) {
+      broadcastTurnTimeout(room.code);
       for (const seatRecord of room.seats) {
         if (!seatRecord || !seatRecord.socketId) {
           continue;

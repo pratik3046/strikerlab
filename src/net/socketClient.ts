@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { io, type Socket } from 'socket.io-client';
-import type { GameMode } from '../engine/types';
+import type { CoinColor, GameMode } from '../engine/types';
 import {
   SOCKET_EVENTS,
   type AimPreviewPayload,
@@ -10,6 +10,7 @@ import {
   type ShotCommitPayload,
   type ShotExecutePayload,
   type TurnChecksumPayload,
+  type TurnTimeoutPayload,
 } from './protocol';
 
 function resolveServerUrl(): string | undefined {
@@ -44,6 +45,7 @@ export interface SocketClientCallbacks {
   onShotPreview: (payload: AimPreviewPayload) => void;
   onShotExecute: (payload: ShotExecutePayload) => void;
   onTurnDesync: (payload: { turnId: number; message: string }) => void;
+  onTurnTimeout: (payload: TurnTimeoutPayload) => void;
   onRematchStart: (state: RoomStatePayload) => void;
   onPingUpdate: (rttMs: number) => void;
 }
@@ -123,6 +125,10 @@ export class SocketClient {
       this.callbacks.onTurnDesync(payload);
     });
 
+    socket.on(SOCKET_EVENTS.TURN_TIMEOUT, (payload: TurnTimeoutPayload) => {
+      this.callbacks.onTurnTimeout(payload);
+    });
+
     socket.on(SOCKET_EVENTS.REMATCH_START, (state: RoomStatePayload) => {
       this.saveSession({
         roomCode: state.roomCode,
@@ -145,10 +151,10 @@ export class SocketClient {
     }
   }
 
-  public createRoom(mode: GameMode): Promise<RoomAck> {
+  public createRoom(mode: GameMode, preferredColor: CoinColor = 'white'): Promise<RoomAck> {
     const socket = this.connect();
     return new Promise((resolve) => {
-      socket.emit(SOCKET_EVENTS.ROOM_CREATE, { mode }, (res: RoomAck) => {
+      socket.emit(SOCKET_EVENTS.ROOM_CREATE, { mode, preferredColor }, (res: RoomAck) => {
         if (res.ok) {
           this.saveSession({
             roomCode: res.state.roomCode,

@@ -2,25 +2,28 @@ const COINS_PER_PLAYER = 9;
 function otherPlayer(player) {
     return player === 0 ? 1 : 0;
 }
-function ownColor(player) {
-    return player === 0 ? 'white' : 'black';
+function ownColor(state, player) {
+    return state.playerColors[player];
 }
-function playerLabel(player) {
-    return player === 0 ? 'White' : 'Black';
+function playerLabel(state, player) {
+    return state.playerColors[player] === 'white' ? 'White' : 'Black';
 }
 /**
  * Classic Carrom rule engine:
- * - Player 0 = White (9 coins), Player 1 = Black (9 coins).
+ * - Player 0 chooses White or Black (9 coins); Player 1 receives the opposite color.
  * - Pocketing own coin grants a bonus turn.
  * - Queen must be covered by pocketing an own coin on the same or next shot; otherwise it returns.
  * - Striker foul returns 1 own pocketed coin (or adds a pending due) and ends the turn.
  */
 export const classicCarromRules = {
     mode: 'carrom',
-    createInitialState() {
+    createInitialState(preferredColor = 'white') {
+        const p0Color = preferredColor === 'black' ? 'black' : 'white';
+        const p1Color = p0Color === 'white' ? 'black' : 'white';
         return {
             mode: 'carrom',
             activePlayer: 0,
+            playerColors: [p0Color, p1Color],
             scores: [0, 0],
             pocketedByPlayer: [0, 0],
             targetScore: COINS_PER_PLAYER,
@@ -28,14 +31,14 @@ export const classicCarromRules = {
             queenStatus: 'board',
             winner: null,
             matchOver: false,
-            lastMessage: 'Break shot — White to play',
+            lastMessage: `Break shot — ${p0Color === 'white' ? 'White' : 'Black'} to play`,
         };
     },
     resolveTurn(state, summary, remainingCounts) {
         const active = state.activePlayer;
         const opp = otherPlayer(active);
-        const myColor = ownColor(active);
-        const oppColor = ownColor(opp);
+        const myColor = ownColor(state, active);
+        const oppColor = ownColor(state, opp);
         const events = [];
         const respawns = [];
         let myPocketedNow = 0;
@@ -63,7 +66,7 @@ export const classicCarromRules = {
             state.queenStatus = pendingQueenKey;
             events.push({
                 kind: 'queen-pocket',
-                message: `${playerLabel(active)} pocketed the Queen — cover it!`,
+                message: `${playerLabel(state, active)} pocketed the Queen — cover it!`,
                 player: active,
             });
         }
@@ -72,7 +75,7 @@ export const classicCarromRules = {
         if (summary.strikerPocketed) {
             events.push({
                 kind: 'foul',
-                message: `Foul! ${playerLabel(active)} pocketed the striker`,
+                message: `Foul! ${playerLabel(state, active)} pocketed the striker`,
                 player: active,
             });
             // Return pending queen on foul
@@ -91,7 +94,7 @@ export const classicCarromRules = {
                 respawns.push({ kind: myColor });
                 events.push({
                     kind: 'due',
-                    message: `Due coin returned for ${playerLabel(active)}`,
+                    message: `Due coin returned for ${playerLabel(state, active)}`,
                     player: active,
                 });
             }
@@ -107,7 +110,7 @@ export const classicCarromRules = {
                 respawns.push({ kind: myColor });
                 events.push({
                     kind: 'due',
-                    message: `Due coin cleared for ${playerLabel(active)}`,
+                    message: `Due coin cleared for ${playerLabel(state, active)}`,
                     player: active,
                 });
             }
@@ -117,7 +120,7 @@ export const classicCarromRules = {
                     state.queenStatus = coveredQueenKey;
                     events.push({
                         kind: 'queen-covered',
-                        message: `${playerLabel(active)} covered the Queen!`,
+                        message: `${playerLabel(state, active)} covered the Queen!`,
                         player: active,
                     });
                     bonusTurn = true;
@@ -141,7 +144,7 @@ export const classicCarromRules = {
                 bonusTurn = true;
                 events.push({
                     kind: 'bonus-turn',
-                    message: `${playerLabel(active)} scores — shoot again`,
+                    message: `${playerLabel(state, active)} scores — shoot again`,
                     player: active,
                 });
             }
@@ -162,17 +165,17 @@ export const classicCarromRules = {
         }
         else if (effectiveWhiteLeft <= 0) {
             matchOver = true;
-            winner = 0;
+            winner = state.playerColors[0] === 'white' ? 0 : 1;
         }
         else if (effectiveBlackLeft <= 0) {
             matchOver = true;
-            winner = 1;
+            winner = state.playerColors[0] === 'black' ? 0 : 1;
         }
         const nextPlayer = matchOver ? active : bonusTurn ? active : opp;
         if (matchOver && winner !== null) {
             state.matchOver = true;
             state.winner = winner;
-            state.lastMessage = `${playerLabel(winner)} wins Classic Carrom!`;
+            state.lastMessage = `${playerLabel(state, winner)} wins Classic Carrom!`;
             events.push({
                 kind: 'match-end',
                 message: state.lastMessage,
@@ -182,7 +185,7 @@ export const classicCarromRules = {
         else {
             state.activePlayer = nextPlayer;
             if (events.length === 0) {
-                state.lastMessage = `${playerLabel(nextPlayer)} to play`;
+                state.lastMessage = `${playerLabel(state, nextPlayer)} to play`;
                 events.push({
                     kind: 'turn-switch',
                     message: state.lastMessage,
@@ -203,7 +206,7 @@ export const classicCarromRules = {
         };
     },
     getTargetKinds(state, player) {
-        const color = ownColor(player);
+        const color = ownColor(state, player);
         const pendingKey = player === 0 ? 'pending-p0' : 'pending-p1';
         if (state.queenStatus === pendingKey) {
             // Must cover queen with own color!

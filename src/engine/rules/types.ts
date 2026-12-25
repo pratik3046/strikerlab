@@ -1,4 +1,4 @@
-import type { GameMode, PieceKind, PlayerIndex } from '../types';
+import type { CoinColor, GameMode, PieceKind, PlayerIndex } from '../types';
 
 export type QueenStatus =
   | 'board'
@@ -27,6 +27,7 @@ export interface RuleEvent {
 export interface RuleState {
   mode: GameMode;
   activePlayer: PlayerIndex;
+  playerColors: [CoinColor, CoinColor];
   scores: [number, number];
   pocketedByPlayer: [number, number];
   targetScore: number;
@@ -63,7 +64,7 @@ export interface TurnOutcome {
 
 export interface RuleEngine {
   readonly mode: GameMode;
-  createInitialState(): RuleState;
+  createInitialState(preferredColor?: CoinColor): RuleState;
   resolveTurn(
     state: RuleState,
     summary: TurnSummary,

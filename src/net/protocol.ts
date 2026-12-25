@@ -1,4 +1,7 @@
-import type { GameMode, PlayerIndex, WorldState } from '../engine/types';
+import type { CoinColor, GameMode, PlayerIndex, WorldState } from '../engine/types';
+
+/** Shared per-turn shot clock duration (15 seconds). */
+export const TURN_TIME_LIMIT_MS = 15_000;
 
 export const SOCKET_EVENTS = {
   ROOM_CREATE: 'room:create',
@@ -15,6 +18,7 @@ export const SOCKET_EVENTS = {
 
   TURN_CHECKSUM: 'turn:checksum',
   TURN_DESYNC: 'turn:desync',
+  TURN_TIMEOUT: 'turn:timeout',
 
   REMATCH_REQUEST: 'rematch:request',
   REMATCH_START: 'rematch:start',
@@ -62,14 +66,23 @@ export interface RoomSeatInfo {
   rematchReady: boolean;
 }
 
+export interface TurnTimeoutPayload {
+  turnId: number;
+  timedOutPlayer: PlayerIndex;
+  nextPlayer: PlayerIndex;
+  turnEndsAt: number;
+}
+
 export interface RoomStatePayload {
   roomCode: string;
   mode: GameMode;
   status: 'waiting' | 'playing' | 'ended';
   yourSeat: PlayerIndex;
+  player0Color: CoinColor;
   playerToken: string;
   turnId: number;
   activePlayer: PlayerIndex;
+  turnEndsAt: number | null;
   seats: [RoomSeatInfo, RoomSeatInfo];
 }
 

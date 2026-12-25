@@ -37,6 +37,7 @@ export const freestyleRules: RuleEngine = {
     return {
       mode: 'freestyle',
       activePlayer: 0,
+      playerColors: ['white', 'black'],
       scores: [0, 0],
       pocketedByPlayer: [0, 0],
       targetScore: TARGET_SCORE,

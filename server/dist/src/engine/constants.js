@@ -18,7 +18,11 @@ export const CENTER_INNER_RADIUS = 15.9;
 export const BASELINE_OUTER_OFFSET = 101.6;
 export const BASELINE_WIDTH = 31.8;
 export const BASELINE_CENTER_OFFSET = BASELINE_OUTER_OFFSET + BASELINE_WIDTH / 2;
-export const BASELINE_END_MARGIN = 135;
+/**
+ * Inset of each baseline end-circle center from the adjacent inner rail.
+ * Chosen so Math.SQRT2 * (inset - d) = 57.28 >= 2 * h + 18 (49.8) for clean corner clearance.
+ */
+export const BASELINE_END_MARGIN = 158;
 export const BASELINE_MOON_RADIUS = 15.9;
 /** Default striker placement Y (bottom baseline, facing up). */
 export const STRIKER_BASELINE_Y = BOARD_SIZE - BASELINE_CENTER_OFFSET;

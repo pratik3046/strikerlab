@@ -7,3 +7,28 @@ body,
   margin: 0;
   padding: 0;
 }
+
+/* Custom slim dark-walnut & brass scrollbar for clubroom modals */
+.club-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(201, 164, 92, 0.42) #16110d;
+}
+
+.club-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.club-scroll::-webkit-scrollbar-track {
+  background: #16110d;
+  border-radius: 999px;
+}
+
+.club-scroll::-webkit-scrollbar-thumb {
+  background: rgba(201, 164, 92, 0.4);
+  border-radius: 999px;
+}
+
+.club-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(201, 164, 92, 0.72);
+}

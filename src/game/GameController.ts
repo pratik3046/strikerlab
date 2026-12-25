@@ -24,6 +24,7 @@ import { POCKETS } from '../engine/pockets';
 import { getRuleEngine } from '../engine/rules/resolver';
 import type { QueenStatus, RemainingCounts, RuleEngine, RuleState } from '../engine/rules/types';
 import type {
+  CoinColor,
   GameMode,
   MatchConfig,
   PhysicsParams,
@@ -36,11 +37,15 @@ import { clamp } from '../engine/vector';
 import { InputController } from '../input/controls';
 import {
   computeWorldChecksum,
+  TURN_TIME_LIMIT_MS,
   type AimPreviewPayload,
   type OpponentStatusPayload,
   type RoomStatePayload,
   type ShotExecutePayload,
+  type TurnTimeoutPayload,
 } from '../net/protocol';
+
+export { TURN_TIME_LIMIT_MS };
 import { SocketClient } from '../net/socketClient';
 import { createBoardCache, type BoardCache } from '../renderer/boardCache';
 import { drawGame, type AimOverlayState, type BoardViewport } from '../renderer/drawGame';
@@ -68,6 +73,7 @@ export interface HudSnapshot {
   phase: MatchPhase;
   config: MatchConfig;
   activePlayer: PlayerIndex;
+  playerColors: [CoinColor, CoinColor];
   scores: [number, number];
   pocketedByPlayer: [number, number];
   targetScore: number;
@@ -80,6 +86,8 @@ export interface HudSnapshot {
   aiThinking: boolean;
   strikerX: number;
   muted: boolean;
+  turnRemainingSec: number;
+  turnTimeLimitSec: number;
   online: OnlineLobbyState;
 }
 
@@ -97,6 +105,7 @@ const DEFAULT_CONFIG: MatchConfig = {
   mode: 'carrom',
   playType: 'vs-ai',
   aiDifficulty: 'medium',
+  preferredColor: 'white',
 };
 
 function createIdleOnlineState(): OnlineLobbyState {
@@ -156,6 +165,7 @@ export class GameController {
   private cssWidth = 0;
   private cssHeight = 0;
   private dpr = 1;
+  private isMobileTier = false;
   private viewport: BoardViewport = { offsetX: 0, offsetY: 0, scale: 1 };
 
   private aim: AimOverlayState = {
@@ -172,10 +182,13 @@ export class GameController {
   private lastHudEmit = 0;
   private pageHidden = false;
   private destroyed = false;
+  private timerPaused = false;
+  private turnRemainingMs = TURN_TIME_LIMIT_MS;
+  private lastTickSecond = Math.ceil(TURN_TIME_LIMIT_MS / 1000);
 
   constructor(canvas: HTMLCanvasElement, onHudUpdate: HudListener) {
     this.canvas = canvas;
-    const context = canvas.getContext('2d');
+    const context = canvas.getContext('2d', { alpha: false });
     if (!context) {
       throw new Error('Could not initialize Canvas 2D context.');
     }
@@ -186,13 +199,17 @@ export class GameController {
     this.ruleEngine = getRuleEngine(this.config.mode);
     this.ruleState = this.ruleEngine.createInitialState();
 
-    this.dpr = Math.max(1, Math.min(2.5, window.devicePixelRatio || 1));
-    this.boardCache = createBoardCache(this.dpr);
+    this.isMobileTier =
+      Math.min(window.innerWidth, window.innerHeight) < 768 ||
+      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+    const maxDpr = this.isMobileTier ? 1.5 : 2.0;
+    this.dpr = Math.max(1, Math.min(maxDpr, window.devicePixelRatio || 1));
+    this.boardCache = createBoardCache(this.dpr, this.isMobileTier);
     this.world = createInitialWorld(this.config.mode);
     this.params = { ...DEFAULT_PHYSICS_PARAMS };
 
     this.sound = new SoundEngine();
-    this.particles = new ParticleSystem();
+    this.particles = new ParticleSystem(this.isMobileTier);
     this.socketClient = new SocketClient({
       onConnect: () => this.handleSocketConnect(),
       onDisconnect: () => this.handleSocketDisconnect(),
@@ -209,6 +226,7 @@ export class GameController {
         this.pushToast(payload.message);
         this.emitHud(true);
       },
+      onTurnTimeout: (payload) => this.handleRemoteTurnTimeout(payload),
       onRematchStart: (state) => this.handleRematchStart(state),
       onPingUpdate: (rttMs) => {
         this.online.pingMs = rttMs;
@@ -281,20 +299,30 @@ export class GameController {
     }
   };
 
+  public showToast(message: string): void {
+    this.pushToast(message);
+    this.emitHud(true);
+  }
+
+  public setPaused(paused: boolean): void {
+    this.timerPaused = paused;
+  }
+
   public startMatch(config: MatchConfig): void {
     this.leaveOnlineRoomIfActive();
     this.sound.unlock();
     this.config = { ...config };
     this.resetSimulationState(config.mode);
+    this.resetTurnTimer();
     this.phase = 'playing';
     this.pushToast(this.ruleState.lastMessage);
     this.emitHud(true);
   }
 
-  public async createOnlineRoom(mode: GameMode): Promise<void> {
+  public async createOnlineRoom(mode: GameMode, preferredColor: CoinColor = 'white'): Promise<void> {
     this.sound.unlock();
     this.clearTimers();
-    this.config = { ...this.config, mode };
+    this.config = { ...this.config, mode, preferredColor };
     this.online = {
       ...createIdleOnlineState(),
       active: true,
@@ -303,7 +331,7 @@ export class GameController {
     };
     this.emitHud(true);
 
-    const res = await this.socketClient.createRoom(mode);
+    const res = await this.socketClient.createRoom(mode, preferredColor);
     if (!res.ok) {
       this.online.status = 'idle';
       this.online.active = false;
@@ -395,9 +423,16 @@ export class GameController {
     if (!this.canLocalPlayerInteract()) {
       return;
     }
+    this.setStrikerPositionForPlayer(this.ruleState.activePlayer, t);
+  }
+
+  public setStrikerPositionForPlayer(player: PlayerIndex, t: number): void {
+    if (!this.canLocalPlayerInteract() || this.ruleState.activePlayer !== player) {
+      return;
+    }
     const clampedT = clamp(t, 0, 1);
     const x = STRIKER_MIN_X + clampedT * (STRIKER_MAX_X - STRIKER_MIN_X);
-    const baselineY = this.getBaselineYForPlayer(this.ruleState.activePlayer);
+    const baselineY = this.getBaselineYForPlayer(player);
     const striker = getStriker(this.world);
     striker.x = x;
     striker.y = baselineY;
@@ -439,7 +474,7 @@ export class GameController {
 
   private resetSimulationState(mode: GameMode): void {
     this.ruleEngine = getRuleEngine(mode);
-    this.ruleState = this.ruleEngine.createInitialState();
+    this.ruleState = this.ruleEngine.createInitialState(this.config.preferredColor);
     this.world = createInitialWorld(mode);
     this.turnPocketedKinds = [];
     this.strikerPocketedThisTurn = false;
@@ -519,11 +554,19 @@ export class GameController {
     };
 
     if (state.status === 'playing' && prevStatus !== 'playing' && this.phase === 'menu') {
-      this.config = { ...this.config, mode: state.mode };
+      this.config = { ...this.config, mode: state.mode, preferredColor: state.player0Color };
       this.resetSimulationState(state.mode);
       this.phase = 'playing';
-      const roleLabel = yourSeat === 0 ? 'You are Player 1 (White)' : 'You are Player 2 (Black)';
+      const myColor = yourSeat === 0 ? state.player0Color : state.player0Color === 'white' ? 'black' : 'white';
+      const roleLabel =
+        state.mode === 'carrom'
+          ? `You are ${myColor === 'white' ? 'White' : 'Black'}`
+          : `You are Player ${yourSeat + 1}`;
       this.pushToast(`Match started · ${roleLabel}`);
+    }
+
+    if (state.turnEndsAt !== null) {
+      this.resetTurnTimer(state.turnEndsAt);
     }
 
     this.emitHud(true);
@@ -537,7 +580,9 @@ export class GameController {
     this.online.rematchSelfReady = false;
     this.online.rematchOpponentReady = false;
     this.online.opponentForfeited = false;
+    this.config = { ...this.config, mode: state.mode, preferredColor: state.player0Color };
     this.resetSimulationState(state.mode);
+    this.resetTurnTimer(state.turnEndsAt);
     this.phase = 'playing';
     this.pushToast('Rematch started!');
     this.emitHud(true);
@@ -820,6 +865,29 @@ export class GameController {
       this.respawnCoinAtCenter(outcome.respawns[i].kind);
     }
 
+    // Play distinct scoring / rule confirmation audio
+    let hasFoul = false;
+    let hasQueenCovered = false;
+    let hasQueenPocket = false;
+    let hasBonusScore = false;
+    for (let i = 0; i < outcome.events.length; i++) {
+      const k = outcome.events[i].kind;
+      if (k === 'foul') hasFoul = true;
+      else if (k === 'queen-covered' || k === 'match-end') hasQueenCovered = true;
+      else if (k === 'queen-pocket') hasQueenPocket = true;
+      else if (k === 'bonus-turn') hasBonusScore = true;
+    }
+
+    if (hasFoul) {
+      this.sound.playFoulSound();
+    } else if (hasQueenCovered) {
+      this.sound.playQueenCoveredChord();
+    } else if (hasQueenPocket) {
+      this.sound.playQueenPocketChime();
+    } else if (hasBonusScore) {
+      this.sound.playScoreChime();
+    }
+
     this.pushToast(this.ruleState.lastMessage);
 
     // Send deterministic checksum to verify zero drift in online matches
@@ -843,10 +911,76 @@ export class GameController {
     }
 
     this.placeStrikerOnBaseline(outcome.nextPlayer, BOARD_HALF);
+    this.resetTurnTimer();
     if (this.isAiTurn()) {
       this.aiPendingDelay = 0.48;
     }
     this.emitHud(true);
+  }
+
+  private resetTurnTimer(deadlineMs?: number | null): void {
+    if (typeof deadlineMs === 'number' && Number.isFinite(deadlineMs)) {
+      this.turnRemainingMs = clamp(deadlineMs - Date.now(), 0, TURN_TIME_LIMIT_MS);
+    } else {
+      this.turnRemainingMs = TURN_TIME_LIMIT_MS;
+    }
+    this.lastTickSecond = Math.ceil(this.turnRemainingMs / 1000);
+  }
+
+  private handleLocalTurnTimeout(): void {
+    this.input.cancelDrag();
+    this.sound.playTimeoutBuzzer();
+    const nextPlayer: PlayerIndex = this.ruleState.activePlayer === 0 ? 1 : 0;
+    this.ruleState.activePlayer = nextPlayer;
+    this.pushToast("Time's up — turn passed");
+    this.placeStrikerOnBaseline(nextPlayer, BOARD_HALF);
+    this.resetTurnTimer();
+    if (this.isAiTurn()) {
+      this.aiPendingDelay = 0.48;
+    }
+    this.emitHud(true);
+  }
+
+  private handleRemoteTurnTimeout(payload: TurnTimeoutPayload): void {
+    if (!this.online.active || this.phase !== 'playing') {
+      return;
+    }
+    this.input.cancelDrag();
+    this.sound.playTimeoutBuzzer();
+    this.online.turnId = payload.turnId;
+    this.ruleState.activePlayer = payload.nextPlayer;
+    this.pushToast("Time's up — turn passed");
+    this.placeStrikerOnBaseline(payload.nextPlayer, BOARD_HALF);
+    this.resetTurnTimer(payload.turnEndsAt);
+    this.emitHud(true);
+  }
+
+  private updateTurnTimer(dt: number): void {
+    if (
+      this.phase !== 'playing' ||
+      !this.world.allSleeping ||
+      this.awaitingTurnResolve ||
+      this.timerPaused
+    ) {
+      return;
+    }
+    // Online timeouts are authoritative on the server, but local countdown & ticks stay synchronized
+    const nextMs = Math.max(0, this.turnRemainingMs - dt * 1000);
+    this.turnRemainingMs = nextMs;
+    const sec = Math.ceil(nextMs / 1000);
+
+    if (sec !== this.lastTickSecond) {
+      this.lastTickSecond = sec;
+      // Play crisp clock tick strictly on whole-second crossings inside final 5 seconds
+      if (sec >= 1 && sec <= 5 && !this.isAiTurn()) {
+        this.sound.playClockTick(sec);
+      }
+      this.emitHud(true);
+    }
+
+    if (nextMs <= 0 && !this.online.active && !this.isAiTurn()) {
+      this.handleLocalTurnTimeout();
+    }
   }
 
   private updateAi(dt: number): void {
@@ -940,7 +1074,7 @@ export class GameController {
       if (ev.type === 'piece-hit') {
         const other = pieces[ev.otherId];
         const isStrikerImpact = ev.pieceId === strikerId || ev.otherId === strikerId;
-        this.sound.playCoinHit(ev.speed, isStrikerImpact);
+        this.sound.playPairCollision(piece.kind, other ? other.kind : 'white', ev.speed);
 
         if (other && ev.speed > 95) {
           const midX = (piece.x + other.x) * 0.5;
@@ -954,7 +1088,7 @@ export class GameController {
           this.particles.addShake(shake);
         }
       } else if (ev.type === 'rail-hit') {
-        this.sound.playRailHit(ev.speed);
+        this.sound.playPairCollision(piece.kind, 'rail', ev.speed);
         if (ev.speed > 130) {
           this.particles.spawnPowderBurst(piece.x, piece.y, 4, ev.speed);
         }
@@ -968,7 +1102,7 @@ export class GameController {
           this.turnPocketedKinds.push(piece.kind);
         }
 
-        this.sound.playPocketDrop(ev.speed);
+        this.sound.playPocketThud(ev.speed);
         const pocket = ev.pocketIndex >= 0 ? POCKETS[ev.pocketIndex] : null;
         if (pocket) {
           this.particles.spawnPocketFall(
@@ -1014,14 +1148,29 @@ export class GameController {
     const rect = parent.getBoundingClientRect();
     const width = Math.max(1, Math.floor(rect.width));
     const height = Math.max(1, Math.floor(rect.height));
-    const nextDpr = Math.max(1, Math.min(2.5, window.devicePixelRatio || 1));
+
+    // Ignore tiny mobile browser address-bar vertical jitter so caches aren't rebuilt mid-game
+    if (
+      this.cssWidth > 0 &&
+      Math.abs(width - this.cssWidth) < 4 &&
+      Math.abs(height - this.cssHeight) < 6
+    ) {
+      return;
+    }
+
+    const nextMobile =
+      Math.min(window.innerWidth, window.innerHeight) < 768 ||
+      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+    const maxDpr = nextMobile ? 1.5 : 2.0;
+    const nextDpr = Math.max(1, Math.min(maxDpr, window.devicePixelRatio || 1));
 
     this.cssWidth = width;
     this.cssHeight = height;
 
-    if (Math.abs(nextDpr - this.dpr) > 0.01) {
+    if (Math.abs(nextDpr - this.dpr) > 0.05 || nextMobile !== this.isMobileTier) {
       this.dpr = nextDpr;
-      this.boardCache = createBoardCache(this.dpr);
+      this.isMobileTier = nextMobile;
+      this.boardCache = createBoardCache(this.dpr, this.isMobileTier);
     }
 
     this.canvas.width = Math.round(width * this.dpr);
@@ -1110,6 +1259,7 @@ export class GameController {
       if (this.awaitingTurnResolve && this.world.allSleeping) {
         this.resolveFinishedTurn();
       } else {
+        this.updateTurnTimer(rawDt);
         this.updateAi(rawDt);
       }
 
@@ -1142,6 +1292,7 @@ export class GameController {
       phase: this.phase,
       config: { ...this.config },
       activePlayer: this.ruleState.activePlayer,
+      playerColors: [this.ruleState.playerColors[0], this.ruleState.playerColors[1]],
       scores: [this.ruleState.scores[0], this.ruleState.scores[1]],
       pocketedByPlayer: [this.ruleState.pocketedByPlayer[0], this.ruleState.pocketedByPlayer[1]],
       targetScore: this.ruleState.targetScore,
@@ -1154,6 +1305,8 @@ export class GameController {
       aiThinking: this.phase === 'playing' && this.isAiTurn() && this.world.allSleeping,
       strikerX: (striker.x - STRIKER_MIN_X) / (STRIKER_MAX_X - STRIKER_MIN_X),
       muted: this.sound.isMuted(),
+      turnRemainingSec: Math.ceil(this.turnRemainingMs / 1000),
+      turnTimeLimitSec: Math.round(TURN_TIME_LIMIT_MS / 1000),
       online: { ...this.online },
     });
   }

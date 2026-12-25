@@ -1,3 +1,5 @@
+/** Shared per-turn shot clock duration (15 seconds). */
+export const TURN_TIME_LIMIT_MS = 15_000;
 export const SOCKET_EVENTS = {
     ROOM_CREATE: 'room:create',
     ROOM_JOIN: 'room:join',
@@ -11,6 +13,7 @@ export const SOCKET_EVENTS = {
     SHOT_EXECUTE: 'shot:execute',
     TURN_CHECKSUM: 'turn:checksum',
     TURN_DESYNC: 'turn:desync',
+    TURN_TIMEOUT: 'turn:timeout',
     REMATCH_REQUEST: 'rematch:request',
     REMATCH_START: 'rematch:start',
     PING_PROBE: 'ping:probe',

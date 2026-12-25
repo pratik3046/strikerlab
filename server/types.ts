@@ -1,4 +1,4 @@
-import type { GameMode, PlayerIndex } from '../src/engine/types';
+import type { CoinColor, GameMode, PlayerIndex } from '../src/engine/types';
 import type {
   AimPreviewPayload,
   OpponentStatusPayload,
@@ -6,10 +6,12 @@ import type {
   ShotCommitPayload,
   ShotExecutePayload,
   TurnChecksumPayload,
+  TurnTimeoutPayload,
 } from '../src/net/protocol';
 
 export interface CreateRoomPayload {
   mode: GameMode;
+  preferredColor?: CoinColor;
 }
 
 export interface JoinRoomPayload {
@@ -56,6 +58,7 @@ export interface ServerToClientEvents {
   'shot:preview': (payload: AimPreviewPayload) => void;
   'shot:execute': (payload: ShotExecutePayload) => void;
   'turn:desync': (payload: { turnId: number; message: string }) => void;
+  'turn:timeout': (payload: TurnTimeoutPayload) => void;
   'rematch:start': (payload: RoomStatePayload) => void;
 }
 

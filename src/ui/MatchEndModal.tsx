@@ -1,10 +1,11 @@
 import type { QueenStatus } from '../engine/rules/types';
-import type { GameMode, PlayerIndex, PlayType } from '../engine/types';
+import type { CoinColor, GameMode, PlayerIndex, PlayType } from '../engine/types';
 import type { OnlineLobbyState } from '../game/GameController';
 
 interface MatchEndModalProps {
   mode: GameMode;
   playType: PlayType;
+  playerColors: [CoinColor, CoinColor];
   winner: PlayerIndex | null;
   scores: [number, number];
   queenStatus: QueenStatus;
@@ -16,6 +17,7 @@ interface MatchEndModalProps {
 export default function MatchEndModal({
   mode,
   playType,
+  playerColors,
   winner,
   scores,
   queenStatus,
@@ -24,15 +26,17 @@ export default function MatchEndModal({
   onMainMenu,
 }: MatchEndModalProps) {
   const isOnline = online.active;
-  const p1Label = mode === 'carrom' ? 'White (P1)' : 'Player 1';
+  const p1ColorLabel = playerColors[0] === 'white' ? 'White' : 'Black';
+  const p2ColorLabel = playerColors[1] === 'white' ? 'White' : 'Black';
+  const p1Label = mode === 'carrom' ? `${p1ColorLabel} (P1)` : 'Player 1';
   const p2Label = isOnline
     ? mode === 'carrom'
-      ? 'Black (P2)'
+      ? `${p2ColorLabel} (P2)`
       : 'Player 2'
     : playType === 'vs-ai'
       ? 'AI'
       : mode === 'carrom'
-        ? 'Black (P2)'
+        ? `${p2ColorLabel} (P2)`
         : 'Player 2';
 
   const winnerLabel =

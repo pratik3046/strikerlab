@@ -6,10 +6,13 @@ export type AiDifficulty = 'easy' | 'medium' | 'hard';
 
 export type PlayerIndex = 0 | 1;
 
+export type CoinColor = 'white' | 'black';
+
 export interface MatchConfig {
   mode: GameMode;
   playType: PlayType;
   aiDifficulty: AiDifficulty;
+  preferredColor: CoinColor;
 }
 
 export type PieceKind = 'white' | 'black' | 'queen' | 'striker';
