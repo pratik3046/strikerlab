@@ -216,7 +216,12 @@ io.on('connection', (socket) => {
       return;
     }
 
-    const committedTurnId = rooms.advanceTurnAfterCommit(room);
+    const committedTurnId = rooms.advanceTurnAfterCommit(room, {
+      player: seat,
+      strikerX: validated.normalized.strikerX,
+      angle: validated.normalized.angle,
+      power: validated.normalized.power,
+    });
     io.to(room.code).emit(SOCKET_EVENTS.SHOT_EXECUTE, {
       turnId: committedTurnId,
       player: seat,

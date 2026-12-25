@@ -33,6 +33,7 @@ const INITIAL_HUD: HudSnapshot = {
   allSleeping: true,
   aiThinking: false,
   strikerX: 0.5,
+  strikerBlocked: false,
   muted: false,
   turnRemainingSec: 15,
   turnTimeLimitSec: 15,
@@ -392,6 +393,7 @@ export default function App() {
             <StrikerDragger
               value={hud.activePlayer === 1 ? normalizedStrikerX : 0.5}
               active={topDraggerActive}
+              blocked={topDraggerActive && hud.strikerBlocked}
               label="Player 2 top baseline striker position"
               onChange={(val) => handleStrikerSlide(1, val)}
             />
@@ -418,6 +420,7 @@ export default function App() {
             <StrikerDragger
               value={hud.activePlayer === 0 ? normalizedStrikerX : 0.5}
               active={bottomDraggerActive}
+              blocked={bottomDraggerActive && hud.strikerBlocked}
               label="Player 1 bottom baseline striker position"
               onChange={(val) => handleStrikerSlide(0, val)}
             />

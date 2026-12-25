@@ -183,7 +183,12 @@ io.on('connection', (socket) => {
             socket.emit(SOCKET_EVENTS.ROOM_ERROR, 'Shot rejected: not your turn or invalid vector.');
             return;
         }
-        const committedTurnId = rooms.advanceTurnAfterCommit(room);
+        const committedTurnId = rooms.advanceTurnAfterCommit(room, {
+            player: seat,
+            strikerX: validated.normalized.strikerX,
+            angle: validated.normalized.angle,
+            power: validated.normalized.power,
+        });
         io.to(room.code).emit(SOCKET_EVENTS.SHOT_EXECUTE, {
             turnId: committedTurnId,
             player: seat,

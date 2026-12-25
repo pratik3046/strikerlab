@@ -7,6 +7,7 @@ import {
 } from './constants';
 import { POCKETS } from './pockets';
 import type { RuleEngine, RuleState } from './rules/types';
+import { findNearestClearStrikerX, isStrikerBlocked } from './strikerPlacement';
 import type { AiDifficulty, Piece, PieceKind, PlayerIndex, WorldState } from './types';
 import { clamp } from './vector';
 
@@ -88,21 +89,8 @@ function isLineClear(
   return true;
 }
 
-function isBaselineSlotClear(world: WorldState, x: number, y: number, strikerId: number): boolean {
-  const pieces = world.pieces;
-  for (let i = 0; i < pieces.length; i++) {
-    const p = pieces[i];
-    if (!p.active || p.pocketed || p.id === strikerId) {
-      continue;
-    }
-    const minDist = STRIKER_RADIUS + p.radius + 1;
-    const dx = x - p.x;
-    const dy = y - p.y;
-    if (dx * dx + dy * dy < minDist * minDist) {
-      return false;
-    }
-  }
-  return true;
+function isBaselineSlotClear(world: WorldState, x: number, y: number): boolean {
+  return !isStrikerBlocked(world.pieces, x, y, STRIKER_RADIUS);
 }
 
 function targetValueWeight(
@@ -159,7 +147,7 @@ export function computeAiShot(
     const t = cfg.baselineSamples > 1 ? s / (cfg.baselineSamples - 1) : 0.5;
     const strikerX = STRIKER_MIN_X + t * span;
 
-    if (!isBaselineSlotClear(world, strikerX, baselineY, strikerId)) {
+    if (!isBaselineSlotClear(world, strikerX, baselineY)) {
       continue;
     }
 
@@ -270,9 +258,14 @@ export function computeAiShot(
       }
     }
 
-    const strikerX = isBaselineSlotClear(world, BOARD_HALF, baselineY, strikerId)
-      ? BOARD_HALF
-      : STRIKER_MIN_X + span * 0.25;
+    const strikerX = findNearestClearStrikerX(
+      world.pieces,
+      BOARD_HALF,
+      baselineY,
+      STRIKER_RADIUS,
+      STRIKER_MIN_X,
+      STRIKER_MAX_X,
+    );
 
     const tx = fallbackTarget ? fallbackTarget.x : BOARD_HALF;
     const ty = fallbackTarget ? fallbackTarget.y : BOARD_HALF;

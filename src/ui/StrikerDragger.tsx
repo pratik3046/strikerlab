@@ -5,6 +5,8 @@ interface StrikerDraggerProps {
   value: number;
   /** Whether this player's dragger is currently interactive & highlighted. */
   active: boolean;
+  /** True when the striker is overlapping/touching a coin and cannot shoot yet. */
+  blocked?: boolean;
   /** Accessible label for the dragger. */
   label: string;
   /** Optional short badge shown beside the track when relevant. */
@@ -18,6 +20,7 @@ interface StrikerDraggerProps {
 export default function StrikerDragger({
   value,
   active,
+  blocked = false,
   label,
   onChange,
 }: StrikerDraggerProps) {
@@ -122,9 +125,11 @@ export default function StrikerDragger({
         <div
           className={`pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full ${
             active
-              ? dragging
-                ? 'shadow-[0_0_18px_rgba(251,191,36,0.85),0_4px_10px_rgba(0,0,0,0.55)]'
-                : 'shadow-[0_0_12px_rgba(251,191,36,0.48),0_4px_10px_rgba(0,0,0,0.5)]'
+              ? blocked
+                ? 'shadow-[0_0_14px_rgba(225,29,42,0.68),0_4px_10px_rgba(0,0,0,0.55)]'
+                : dragging
+                  ? 'shadow-[0_0_18px_rgba(251,191,36,0.85),0_4px_10px_rgba(0,0,0,0.55)]'
+                  : 'shadow-[0_0_12px_rgba(251,191,36,0.48),0_4px_10px_rgba(0,0,0,0.5)]'
               : 'shadow-[0_3px_8px_rgba(0,0,0,0.45)]'
           }`}
           style={{
@@ -133,7 +138,11 @@ export default function StrikerDragger({
             height: 'clamp(34px, 7.5vw, 44px)',
             background:
               'radial-gradient(circle at 36% 32%, #FBF2E2 0%, #EFE0C4 62%, #CBB084 100%)',
-            border: active ? '2px solid #f59e0b' : '2px solid #2A1D12',
+            border: active
+              ? blocked
+                ? '2px solid #E11D2A'
+                : '2px solid #f59e0b'
+              : '2px solid #2A1D12',
           }}
         >
           {/* Miniature Inline SVG 8-Point Red-and-Black Compass Star Emblem */}

@@ -11,18 +11,19 @@ import {
   STRIKER_BASELINE_Y,
   STRIKER_MAX_X,
   STRIKER_MIN_X,
+  STRIKER_RADIUS,
   TOTAL_RENDER_SIZE,
 } from '../engine/constants';
 import {
   createInitialWorld,
   getStriker,
-  isStrikerPlacementClear,
   launchStriker,
   stepPhysics,
 } from '../engine/physics';
 import { POCKETS } from '../engine/pockets';
 import { getRuleEngine } from '../engine/rules/resolver';
 import type { QueenStatus, RemainingCounts, RuleEngine, RuleState } from '../engine/rules/types';
+import { findNearestClearStrikerX, isStrikerBlocked } from '../engine/strikerPlacement';
 import type {
   CoinColor,
   GameMode,
@@ -85,6 +86,7 @@ export interface HudSnapshot {
   allSleeping: boolean;
   aiThinking: boolean;
   strikerX: number;
+  strikerBlocked: boolean;
   muted: boolean;
   turnRemainingSec: number;
   turnTimeLimitSec: number;
@@ -185,6 +187,7 @@ export class GameController {
   private timerPaused = false;
   private turnRemainingMs = TURN_TIME_LIMIT_MS;
   private lastTickSecond = Math.ceil(TURN_TIME_LIMIT_MS / 1000);
+  private lastStrikerBlocked = false;
 
   constructor(canvas: HTMLCanvasElement, onHudUpdate: HudListener) {
     this.canvas = canvas;
@@ -239,13 +242,18 @@ export class GameController {
     this.input = new InputController(this.canvas, this.aim, {
       canInteract: () => this.canLocalPlayerInteract(),
       getStriker: () => getStriker(this.world),
-      isPlacementClear: (x, y) => isStrikerPlacementClear(this.world, x, y),
+      isPlacementClear: (x, y) => !isStrikerBlocked(this.world.pieces, x, y, STRIKER_RADIUS),
       clientToBoard: (clientX, clientY) => this.clientToBoard(clientX, clientY),
       onUnlockAudio: () => this.sound.unlock(),
       onLaunch: (nx, ny, dragRatio) => this.handleLocalRelease(nx, ny, dragRatio),
       onBaselineChange: () => {
+        this.syncStrikerBlocked(false);
         this.sendOnlinePreview(false);
         this.emitHud(false);
+      },
+      onBlockedShotAttempt: () => {
+        this.pushToast('Move striker clear of coin');
+        this.emitHud(true);
       },
       onResetBoard: () => {
         if (this.phase !== 'menu' && !this.online.active) {
@@ -436,7 +444,7 @@ export class GameController {
     const striker = getStriker(this.world);
     striker.x = x;
     striker.y = baselineY;
-    this.aim.placementValid = isStrikerPlacementClear(this.world, striker.x, striker.y);
+    this.syncStrikerBlocked(false);
     this.sendOnlinePreview(false);
     this.emitHud(true);
   }
@@ -728,7 +736,22 @@ export class GameController {
     striker.active = true;
     striker.pocketed = false;
     striker.pocketIndex = -1;
-    this.aim.placementValid = isStrikerPlacementClear(this.world, safeX, baselineY);
+    this.syncStrikerBlocked(true);
+  }
+
+  private syncStrikerBlocked(skipEmit: boolean): boolean {
+    const striker = getStriker(this.world);
+    const blocked =
+      this.phase === 'playing' && this.world.allSleeping
+        ? isStrikerBlocked(this.world.pieces, striker.x, striker.y, striker.radius)
+        : false;
+    this.aim.placementValid = !blocked;
+    const changed = blocked !== this.lastStrikerBlocked;
+    this.lastStrikerBlocked = blocked;
+    if (changed && !skipEmit) {
+      this.emitHud(true);
+    }
+    return blocked;
   }
 
   private getEffectiveParams(): PhysicsParams {
@@ -737,8 +760,15 @@ export class GameController {
   }
 
   private handleLocalRelease(nx: number, ny: number, dragRatio: number): void {
+    const striker = getStriker(this.world);
+    if (isStrikerBlocked(this.world.pieces, striker.x, striker.y, striker.radius)) {
+      this.syncStrikerBlocked(false);
+      this.pushToast('Move striker clear of coin');
+      this.emitHud(true);
+      return;
+    }
+
     if (this.online.active && this.online.roomCode) {
-      const striker = getStriker(this.world);
       const angle = Math.atan2(ny, nx);
       this.socketClient.sendShotCommit({
         roomCode: this.online.roomCode,
@@ -1208,21 +1238,14 @@ export class GameController {
   }
 
   private findSafeBaselineX(preferredX: number, baselineY: number): number {
-    const clampedPreferred = clamp(preferredX, STRIKER_MIN_X, STRIKER_MAX_X);
-    if (isStrikerPlacementClear(this.world, clampedPreferred, baselineY)) {
-      return clampedPreferred;
-    }
-    for (let offset = 10; offset <= STRIKER_MAX_X - STRIKER_MIN_X; offset += 10) {
-      const right = clampedPreferred + offset;
-      if (right <= STRIKER_MAX_X && isStrikerPlacementClear(this.world, right, baselineY)) {
-        return right;
-      }
-      const left = clampedPreferred - offset;
-      if (left >= STRIKER_MIN_X && isStrikerPlacementClear(this.world, left, baselineY)) {
-        return left;
-      }
-    }
-    return BOARD_HALF;
+    return findNearestClearStrikerX(
+      this.world.pieces,
+      preferredX,
+      baselineY,
+      STRIKER_RADIUS,
+      STRIKER_MIN_X,
+      STRIKER_MAX_X,
+    );
   }
 
   private startLoop(): void {
@@ -1310,6 +1333,7 @@ export class GameController {
       allSleeping: this.world.allSleeping,
       aiThinking: this.phase === 'playing' && this.isAiTurn() && this.world.allSleeping,
       strikerX: (striker.x - STRIKER_MIN_X) / (STRIKER_MAX_X - STRIKER_MIN_X),
+      strikerBlocked: this.lastStrikerBlocked,
       muted: this.sound.isMuted(),
       turnRemainingSec: Math.ceil(this.turnRemainingMs / 1000),
       turnTimeLimitSec: Math.round(TURN_TIME_LIMIT_MS / 1000),

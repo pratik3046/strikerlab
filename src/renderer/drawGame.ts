@@ -602,11 +602,14 @@ export function drawGame(
     drawAimGuide(ctx, striker, aim);
 
     if (world.allSleeping) {
+      ctx.save();
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
       ctx.beginPath();
       ctx.arc(striker.x, striker.y, striker.radius + 5.2, 0, Math.PI * 2);
       if (!aim.placementValid) {
-        ctx.strokeStyle = 'rgba(201, 30, 32, 0.85)';
-        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = '#E11D2A';
+        ctx.lineWidth = 2.8;
       } else if (aim.isDraggingBaseline) {
         ctx.strokeStyle = 'rgba(245, 158, 11, 0.92)';
         ctx.lineWidth = 2.6;
@@ -615,6 +618,7 @@ export function drawGame(
         ctx.lineWidth = 1.9;
       }
       ctx.stroke();
+      ctx.restore();
     }
   }
   ctx.restore();

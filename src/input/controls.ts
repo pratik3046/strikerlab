@@ -17,6 +17,7 @@ export interface InputCallbacks {
   onUnlockAudio: () => void;
   onLaunch: (nx: number, ny: number, dragRatio: number) => void;
   onBaselineChange: () => void;
+  onBlockedShotAttempt?: () => void;
   onResetBoard: () => void;
   onToggleMute: () => void;
 }
@@ -106,13 +107,28 @@ export class InputController {
     const strikerHitRadius = STRIKER_RADIUS * (isTouch ? 2.15 : 1.5);
 
     if (dist <= strikerHitRadius) {
+      const clear = this.callbacks.isPlacementClear(striker.x, striker.y);
+      this.aim.placementValid = clear;
       this.activePointerId = event.pointerId;
+      this.canvas.setPointerCapture(event.pointerId);
+
+      if (!clear) {
+        // Striker is blocked by a coin: disable pullback aiming and allow sliding it clear
+        this.dragMode = 'baseline';
+        this.aim.isAiming = false;
+        this.aim.isDraggingBaseline = true;
+        this.aim.pullX = 0;
+        this.aim.pullY = 0;
+        this.aim.dragRatio = 0;
+        this.callbacks.onBlockedShotAttempt?.();
+        event.preventDefault();
+        return;
+      }
+
       this.dragMode = 'aim';
       this.aim.isAiming = true;
       this.aim.isDraggingBaseline = false;
-      this.aim.placementValid = this.callbacks.isPlacementClear(striker.x, striker.y);
       this.updateAimVector(striker, pt.x, pt.y);
-      this.canvas.setPointerCapture(event.pointerId);
       event.preventDefault();
       return;
     }
@@ -161,12 +177,19 @@ export class InputController {
       return;
     }
 
-    if (this.dragMode === 'aim' && this.aim.placementValid && this.aim.dragRatio > 0.06) {
-      const pullLen = Math.sqrt(this.aim.pullX * this.aim.pullX + this.aim.pullY * this.aim.pullY);
-      if (pullLen > 1e-4) {
-        const nx = this.aim.pullX / pullLen;
-        const ny = this.aim.pullY / pullLen;
-        this.callbacks.onLaunch(nx, ny, this.aim.dragRatio);
+    if (this.dragMode === 'aim') {
+      const striker = this.callbacks.getStriker();
+      const clear = this.callbacks.isPlacementClear(striker.x, striker.y);
+      this.aim.placementValid = clear;
+      if (!clear) {
+        this.callbacks.onBlockedShotAttempt?.();
+      } else if (this.aim.dragRatio > 0.06) {
+        const pullLen = Math.sqrt(this.aim.pullX * this.aim.pullX + this.aim.pullY * this.aim.pullY);
+        if (pullLen > 1e-4) {
+          const nx = this.aim.pullX / pullLen;
+          const ny = this.aim.pullY / pullLen;
+          this.callbacks.onLaunch(nx, ny, this.aim.dragRatio);
+        }
       }
     }
 

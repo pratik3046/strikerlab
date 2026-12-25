@@ -1,5 +1,6 @@
 import { BOARD_HALF, BOARD_SIZE, STRIKER_MAX_X, STRIKER_MIN_X, STRIKER_RADIUS, } from './constants';
 import { POCKETS } from './pockets';
+import { findNearestClearStrikerX, isStrikerBlocked } from './strikerPlacement';
 import { clamp } from './vector';
 const DIFFICULTY_CONFIG = {
     easy: {
@@ -51,21 +52,8 @@ function isLineClear(world, x1, y1, x2, y2, clearanceRadius, ignoreA, ignoreB) {
     }
     return true;
 }
-function isBaselineSlotClear(world, x, y, strikerId) {
-    const pieces = world.pieces;
-    for (let i = 0; i < pieces.length; i++) {
-        const p = pieces[i];
-        if (!p.active || p.pocketed || p.id === strikerId) {
-            continue;
-        }
-        const minDist = STRIKER_RADIUS + p.radius + 1;
-        const dx = x - p.x;
-        const dy = y - p.y;
-        if (dx * dx + dy * dy < minDist * minDist) {
-            return false;
-        }
-    }
-    return true;
+function isBaselineSlotClear(world, x, y) {
+    return !isStrikerBlocked(world.pieces, x, y, STRIKER_RADIUS);
 }
 function targetValueWeight(kind, ruleState, cfg) {
     if (kind === 'queen') {
@@ -103,7 +91,7 @@ export function computeAiShot(world, ruleEngine, ruleState, player, baselineY, d
     for (let s = 0; s < cfg.baselineSamples; s++) {
         const t = cfg.baselineSamples > 1 ? s / (cfg.baselineSamples - 1) : 0.5;
         const strikerX = STRIKER_MIN_X + t * span;
-        if (!isBaselineSlotClear(world, strikerX, baselineY, strikerId)) {
+        if (!isBaselineSlotClear(world, strikerX, baselineY)) {
             continue;
         }
         for (let ti = 0; ti < targets.length; ti++) {
@@ -181,9 +169,7 @@ export function computeAiShot(world, ruleEngine, ruleState, player, baselineY, d
                 }
             }
         }
-        const strikerX = isBaselineSlotClear(world, BOARD_HALF, baselineY, strikerId)
-            ? BOARD_HALF
-            : STRIKER_MIN_X + span * 0.25;
+        const strikerX = findNearestClearStrikerX(world.pieces, BOARD_HALF, baselineY, STRIKER_RADIUS, STRIKER_MIN_X, STRIKER_MAX_X);
         const tx = fallbackTarget ? fallbackTarget.x : BOARD_HALF;
         const ty = fallbackTarget ? fallbackTarget.y : BOARD_HALF;
         const dx = tx - strikerX;

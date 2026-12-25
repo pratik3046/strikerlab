@@ -1,7 +1,19 @@
 import { randomBytes } from 'node:crypto';
-import { STRIKER_MAX_X, STRIKER_MIN_X } from '../src/engine/constants';
+import {
+  BASELINE_CENTER_OFFSET,
+  BOARD_HALF,
+  DEFAULT_PHYSICS_PARAMS,
+  FIXED_DT,
+  STRIKER_BASELINE_Y,
+  STRIKER_MAX_X,
+  STRIKER_MIN_X,
+  STRIKER_RADIUS,
+} from '../src/engine/constants';
+import { createInitialWorld, getStriker, launchStriker, stepPhysics } from '../src/engine/physics';
 import { getRuleEngine } from '../src/engine/rules/resolver';
-import type { CoinColor, GameMode, PlayerIndex } from '../src/engine/types';
+import type { RuleState } from '../src/engine/rules/types';
+import { findNearestClearStrikerX, isStrikerBlocked } from '../src/engine/strikerPlacement';
+import type { CoinColor, GameMode, Piece, PieceKind, PlayerIndex, WorldState } from '../src/engine/types';
 import {
   TURN_TIME_LIMIT_MS,
   type RoomStatePayload,
@@ -42,6 +54,8 @@ export interface RoomRecord {
   turnTimer: ReturnType<typeof setTimeout> | null;
   seats: [SeatRecord, SeatRecord | null];
   checksums: Map<number, TurnChecksumEntry>;
+  world: WorldState;
+  ruleState: RuleState;
   createdAt: number;
   lastActivityAt: number;
 }
@@ -95,6 +109,7 @@ export class RoomManager {
     const code = generateRoomCode(this.rooms);
     const ruleEngine = getRuleEngine(safeMode);
     const initialRules = ruleEngine.createInitialState(safeColor);
+    const world = createInitialWorld(safeMode);
 
     const host = createSeat(0, socketId);
     const room: RoomRecord = {
@@ -108,6 +123,8 @@ export class RoomManager {
       turnTimer: null,
       seats: [host, null],
       checksums: new Map(),
+      world,
+      ruleState: initialRules,
       createdAt: Date.now(),
       lastActivityAt: Date.now(),
     };
@@ -191,8 +208,16 @@ export class RoomManager {
     if (payload.power < 0.05 || payload.power > 1.01) {
       return { ok: false };
     }
+    if (payload.strikerX < STRIKER_MIN_X || payload.strikerX > STRIKER_MAX_X) {
+      return { ok: false };
+    }
 
-    const strikerX = Math.max(STRIKER_MIN_X, Math.min(STRIKER_MAX_X, payload.strikerX));
+    const baselineY = seat === 0 ? STRIKER_BASELINE_Y : BASELINE_CENTER_OFFSET;
+    if (isStrikerBlocked(room.world.pieces, payload.strikerX, baselineY, STRIKER_RADIUS)) {
+      return { ok: false };
+    }
+
+    const strikerX = payload.strikerX;
     const power = Math.max(0.06, Math.min(1, payload.power));
     room.lastActivityAt = Date.now();
 
@@ -243,12 +268,154 @@ export class RoomManager {
     }, TURN_TIME_LIMIT_MS + SHOT_LATE_GRACE_MS);
   }
 
-  public advanceTurnAfterCommit(room: RoomRecord): number {
+  public advanceTurnAfterCommit(
+    room: RoomRecord,
+    committed?: { player: PlayerIndex; strikerX: number; angle: number; power: number },
+  ): number {
     this.clearTurnTimer(room);
     const committedTurnId = room.turnId;
     room.turnId += 1;
     room.lastActivityAt = Date.now();
+    if (committed) {
+      this.simulateShotOnServer(
+        room,
+        committed.player,
+        committed.strikerX,
+        committed.angle,
+        committed.power,
+      );
+    }
     return committedTurnId;
+  }
+
+  private simulateShotOnServer(
+    room: RoomRecord,
+    player: PlayerIndex,
+    strikerX: number,
+    angle: number,
+    power: number,
+  ): void {
+    const world = room.world;
+    const striker = getStriker(world);
+    const baselineY = player === 0 ? STRIKER_BASELINE_Y : BASELINE_CENTER_OFFSET;
+    striker.x = strikerX;
+    striker.y = baselineY;
+    striker.vx = 0;
+    striker.vy = 0;
+    striker.omega = 0;
+    striker.active = true;
+    striker.pocketed = false;
+    striker.pocketIndex = -1;
+
+    const speed = Math.pow(power, 1.15) * DEFAULT_PHYSICS_PARAMS.maxLaunchSpeed;
+    launchStriker(world, Math.cos(angle) * speed, Math.sin(angle) * speed);
+
+    const pocketedKinds: PieceKind[] = [];
+    let strikerPocketed = false;
+    const maxTicks = 120 * 15;
+
+    for (let t = 0; t < maxTicks && !world.allSleeping; t++) {
+      stepPhysics(world, FIXED_DT, DEFAULT_PHYSICS_PARAMS);
+      for (let i = 0; i < world.eventCount; i++) {
+        const ev = world.eventBuffer[i];
+        if (ev.type === 'pocket') {
+          if (ev.pieceId === world.strikerId) {
+            strikerPocketed = true;
+          } else {
+            const p = world.pieces[ev.pieceId];
+            if (p) pocketedKinds.push(p.kind);
+          }
+        }
+      }
+    }
+
+    let white = 0;
+    let black = 0;
+    let queen = 0;
+    for (let i = 0; i < world.pieces.length; i++) {
+      const p = world.pieces[i];
+      if (!p.active || p.pocketed || p.id === world.strikerId) continue;
+      if (p.kind === 'white') white += 1;
+      else if (p.kind === 'black') black += 1;
+      else if (p.kind === 'queen') queen += 1;
+    }
+
+    const ruleEngine = getRuleEngine(room.mode);
+    const outcome = ruleEngine.resolveTurn(
+      room.ruleState,
+      { pocketedKinds, strikerPocketed },
+      { white, black, queen },
+    );
+
+    for (const resp of outcome.respawns) {
+      this.respawnCoinNearCenter(world, resp.kind);
+    }
+
+    const nextBaselineY = outcome.nextPlayer === 0 ? STRIKER_BASELINE_Y : BASELINE_CENTER_OFFSET;
+    striker.x = findNearestClearStrikerX(
+      world.pieces,
+      BOARD_HALF,
+      nextBaselineY,
+      STRIKER_RADIUS,
+      STRIKER_MIN_X,
+      STRIKER_MAX_X,
+    );
+    striker.y = nextBaselineY;
+    striker.active = true;
+    striker.pocketed = false;
+    striker.pocketIndex = -1;
+  }
+
+  private respawnCoinNearCenter(world: WorldState, kind: 'white' | 'black' | 'queen'): void {
+    let target: Piece | null = null;
+    for (let i = 0; i < world.pieces.length; i++) {
+      const p = world.pieces[i];
+      if (p.kind === kind && p.pocketed) {
+        target = p;
+        break;
+      }
+    }
+    if (!target) return;
+
+    const isClear = (x: number, y: number): boolean => {
+      for (let i = 0; i < world.pieces.length; i++) {
+        const p = world.pieces[i];
+        if (p.id === target!.id || !p.active || p.pocketed) continue;
+        const minDist = target!.radius + p.radius + 1;
+        const dx = x - p.x;
+        const dy = y - p.y;
+        if (dx * dx + dy * dy < minDist * minDist) return false;
+      }
+      return true;
+    };
+
+    let placeX = BOARD_HALF;
+    let placeY = BOARD_HALF;
+    if (!isClear(placeX, placeY)) {
+      let found = false;
+      for (let dist = 10; dist <= 240 && !found; dist += 10) {
+        const steps = Math.max(8, Math.round((Math.PI * 2 * dist) / 14));
+        for (let s = 0; s < steps; s++) {
+          const angle = (s * Math.PI * 2) / steps;
+          const cx = BOARD_HALF + Math.cos(angle) * dist;
+          const cy = BOARD_HALF + Math.sin(angle) * dist;
+          if (isClear(cx, cy)) {
+            placeX = cx;
+            placeY = cy;
+            found = true;
+            break;
+          }
+        }
+      }
+    }
+    target.x = placeX;
+    target.y = placeY;
+    target.vx = 0;
+    target.vy = 0;
+    target.omega = 0;
+    target.active = true;
+    target.pocketed = false;
+    target.pocketIndex = -1;
   }
 
   public recordChecksum(
@@ -306,6 +473,8 @@ export class RoomManager {
       room.turnId = 0;
       room.activePlayer = 0;
       room.checksums.clear();
+      room.world = createInitialWorld(room.mode);
+      room.ruleState = getRuleEngine(room.mode).createInitialState(room.player0Color);
       return true;
     }
     return false;
