@@ -1,5 +1,17 @@
 export type GameMode = 'carrom' | 'freestyle';
 
+export type PlayType = 'vs-ai' | 'local-2p';
+
+export type AiDifficulty = 'easy' | 'medium' | 'hard';
+
+export type PlayerIndex = 0 | 1;
+
+export interface MatchConfig {
+  mode: GameMode;
+  playType: PlayType;
+  aiDifficulty: AiDifficulty;
+}
+
 export type PieceKind = 'white' | 'black' | 'queen' | 'striker';
 
 export type PocketIndex = 0 | 1 | 2 | 3;

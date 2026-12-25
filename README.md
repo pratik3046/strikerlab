@@ -1,5 +1,27 @@
 # StrikerLab — Carrom Physics Sandbox
 
+## Phase 3 Completed
+
+Added the pure TypeScript rules engine for strictly two modes (`carrom` Classic and `freestyle` Points), Local 2-Player pass-and-play, a mode-aware ghost-ball raycast AI (`easy` / `medium` / `hard`), animated AI turns, center coin respawning, and frosted-glass HUD overlays.
+
+### Supported Modes & AI Difficulties
+- **`carrom` (Classic):** Player 1 (White, 9 coins) vs Player 2 / AI (Black, 9 coins), Queen + cover bonus, striker foul & due coin return.
+- **`freestyle` (Points):** Any coin scores (`White = 20`, `Black = 10`, `Queen = 50` with cover), `-10` pt striker foul, first to `120` pts or highest score on clear.
+- **Play Types:** `vs-ai` (`easy`, `medium`, `hard`) and `local-2p`.
+
+### Phase 3 Files Added / Updated
+- `src/engine/types.ts` (updated) — added `PlayType`, `AiDifficulty`, `PlayerIndex`, `MatchConfig`
+- `src/engine/rules/types.ts` (new) — `RuleEngine`, `RuleState`, `TurnOutcome`, `RuleEvent`, `QueenStatus`, `RespawnRequest`
+- `src/engine/rules/classicCarrom.ts` (new) — Classic White/Black rules with Queen + cover and due/foul handling
+- `src/engine/rules/freestyle.ts` (new) — Freestyle points rules with Queen + cover and target score (`120`)
+- `src/engine/rules/resolver.ts` (new) — `getRuleEngine(mode)` factory
+- `src/engine/ai.ts` (new) — pure mode-aware ghost-ball raycast AI with line-of-sight clearance & difficulty jitter
+- `src/game/GameController.ts` (updated) — turn state machine (`menu` / `playing` / `ended`), top/bottom baseline switching, center spiral coin respawning, and 3-stage AI slide/aim/fire animation
+- `src/ui/StartMenu.tsx` (new) — mode toggle (`Carrom` | `Freestyle`), `vs AI` | `Local 2P`, and difficulty selector
+- `src/ui/Scoreboard.tsx` (new) — floating HUD with turn highlight, pips/score, Queen status badge, due badges, and rule event toasts
+- `src/ui/MatchEndModal.tsx` (new) — winner summary with **Rematch** and **Main Menu** actions
+- `src/App.tsx` (updated) — wires `StartMenu`, `Scoreboard`, and `MatchEndModal` cleanly over the canvas
+
 ## Phase 2 Completed
 
 Added zero-latency procedural Web Audio foley, pooled boric powder & glide trail effects, damped micro screen shake, darkening pocket drop animations, and unified desktop + mobile touch Pointer Events controls — without modifying `src/engine/`.

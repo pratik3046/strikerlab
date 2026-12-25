@@ -1,15 +1,29 @@
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_PHYSICS_PARAMS } from './engine/constants';
-import type { GameMode, PhysicsParams } from './engine/types';
+import type { MatchConfig, PhysicsParams } from './engine/types';
 import { GameController, type HudSnapshot } from './game/GameController';
+import MatchEndModal from './ui/MatchEndModal';
+import Scoreboard from './ui/Scoreboard';
+import StartMenu from './ui/StartMenu';
 
 const INITIAL_HUD: HudSnapshot = {
-  mode: 'carrom',
-  pocketedCount: 0,
-  remainingCoins: 19,
-  lastShotSpeed: 0,
+  phase: 'menu',
+  config: {
+    mode: 'carrom',
+    playType: 'vs-ai',
+    aiDifficulty: 'medium',
+  },
+  activePlayer: 0,
+  scores: [0, 0],
+  pocketedByPlayer: [0, 0],
+  targetScore: 9,
+  queenStatus: 'board',
+  dueCoins: [0, 0],
+  winner: null,
+  toastMessage: '',
+  toastKey: 0,
   allSleeping: true,
-  shotCount: 0,
+  aiThinking: false,
   strikerX: 0.5,
   muted: false,
 };
@@ -106,12 +120,16 @@ export default function App() {
     };
   }, []);
 
-  const handleModeChange = (mode: GameMode) => {
-    controllerRef.current?.setMode(mode);
+  const handleStartMatch = (config: MatchConfig) => {
+    controllerRef.current?.startMatch(config);
   };
 
-  const handleResetBoard = () => {
-    controllerRef.current?.resetBoard();
+  const handleRematch = () => {
+    controllerRef.current?.rematch();
+  };
+
+  const handleReturnToMenu = () => {
+    controllerRef.current?.returnToMenu();
   };
 
   const handleStrikerSlide = (value: number) => {
@@ -136,6 +154,9 @@ export default function App() {
     controllerRef.current?.resetParams();
   };
 
+  const sliderDisabled =
+    hud.phase !== 'playing' || !hud.allSleeping || hud.aiThinking;
+
   return (
     <div className="relative flex h-dvh w-screen flex-col overflow-hidden overscroll-none bg-neutral-950 text-neutral-100 select-none">
       {/* Subtle radial studio backdrop */}
@@ -148,57 +169,18 @@ export default function App() {
       />
 
       {/* Top HUD Bar */}
-      <header className="relative z-10 flex items-center justify-between border-b border-white/10 bg-neutral-950/75 px-4 py-2.5 backdrop-blur-md">
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-full bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.7)]" />
-            <h1 className="text-sm font-semibold tracking-wider uppercase text-amber-100">
-              StrikerLab
-            </h1>
-            <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-medium tracking-wide text-neutral-300">
-              Phase 2
-            </span>
-          </div>
-
-          <div className="hidden items-center rounded-md border border-white/10 bg-neutral-900/80 p-0.5 sm:flex">
-            {(['carrom', 'freestyle'] as const).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => handleModeChange(mode)}
-                className={`rounded px-2.5 py-1 text-xs font-medium capitalize transition ${
-                  hud.mode === mode
-                    ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/40'
-                    : 'text-neutral-400 hover:text-neutral-200'
-                }`}
-              >
-                {mode}
-              </button>
-            ))}
-          </div>
+      <header className="relative z-20 flex items-center justify-between border-b border-white/10 bg-neutral-950/75 px-3 py-2 backdrop-blur-md sm:px-4">
+        <div className="flex items-center gap-2.5">
+          <span className="h-2.5 w-2.5 rounded-full bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.7)]" />
+          <h1 className="text-sm font-semibold tracking-wider uppercase text-amber-100">
+            StrikerLab
+          </h1>
+          <span className="hidden rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-medium tracking-wide text-neutral-300 sm:inline">
+            {hud.config.mode === 'carrom' ? 'Classic' : 'Freestyle'}
+          </span>
         </div>
 
-        {/* Live telemetry counters */}
-        <div className="flex items-center gap-4 text-xs">
-          <div className="flex items-center gap-1.5 text-neutral-300">
-            <span className="text-neutral-500">Coins</span>
-            <span className="font-mono font-semibold text-neutral-100">{hud.remainingCoins}</span>
-          </div>
-          <div className="flex items-center gap-1.5 text-neutral-300">
-            <span className="text-neutral-500">Pocketed</span>
-            <span className="font-mono font-semibold text-amber-300">{hud.pocketedCount}</span>
-          </div>
-          <div className="hidden items-center gap-1.5 text-neutral-300 md:flex">
-            <span className="text-neutral-500">Shots</span>
-            <span className="font-mono font-semibold text-neutral-100">{hud.shotCount}</span>
-          </div>
-          <div className="hidden items-center gap-1.5 text-neutral-300 md:flex">
-            <span className="text-neutral-500">Speed</span>
-            <span className="font-mono font-semibold text-neutral-100">
-              {hud.lastShotSpeed} <span className="text-[10px] text-neutral-500">u/s</span>
-            </span>
-          </div>
-
+        <div className="flex items-center gap-2 text-xs">
           <button
             type="button"
             onClick={handleToggleMute}
@@ -214,13 +196,24 @@ export default function App() {
             {hud.muted ? 'Muted (M)' : 'Sound (M)'}
           </button>
 
-          <button
-            type="button"
-            onClick={handleResetBoard}
-            className="rounded-md border border-white/15 bg-neutral-900 px-2.5 py-1 text-xs font-medium text-neutral-200 transition hover:border-amber-400/50 hover:text-amber-200"
-          >
-            Reset (R)
-          </button>
+          {hud.phase !== 'menu' && (
+            <>
+              <button
+                type="button"
+                onClick={handleRematch}
+                className="rounded-md border border-white/15 bg-neutral-900 px-2.5 py-1 text-xs font-medium text-neutral-200 transition hover:border-amber-400/50 hover:text-amber-200"
+              >
+                Reset (R)
+              </button>
+              <button
+                type="button"
+                onClick={handleReturnToMenu}
+                className="rounded-md border border-white/15 bg-neutral-900 px-2.5 py-1 text-xs font-medium text-neutral-200 transition hover:border-white/30"
+              >
+                Menu
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -231,7 +224,7 @@ export default function App() {
                 : 'border-white/15 bg-neutral-900 text-neutral-200 hover:border-white/30'
             }`}
           >
-            Physics Tuner
+            Physics
           </button>
         </div>
       </header>
@@ -244,9 +237,41 @@ export default function App() {
           aria-label="Carrom board physics canvas"
         />
 
+        {hud.phase === 'playing' && (
+          <Scoreboard
+            mode={hud.config.mode}
+            playType={hud.config.playType}
+            activePlayer={hud.activePlayer}
+            scores={hud.scores}
+            pocketedByPlayer={hud.pocketedByPlayer}
+            targetScore={hud.targetScore}
+            queenStatus={hud.queenStatus}
+            dueCoins={hud.dueCoins}
+            toastMessage={hud.toastMessage}
+            toastKey={hud.toastKey}
+            aiThinking={hud.aiThinking}
+          />
+        )}
+
+        {hud.phase === 'menu' && (
+          <StartMenu initialConfig={hud.config} onStart={handleStartMatch} />
+        )}
+
+        {hud.phase === 'ended' && (
+          <MatchEndModal
+            mode={hud.config.mode}
+            playType={hud.config.playType}
+            winner={hud.winner}
+            scores={hud.scores}
+            queenStatus={hud.queenStatus}
+            onRematch={handleRematch}
+            onMainMenu={handleReturnToMenu}
+          />
+        )}
+
         {/* Toggleable Physics Tuner Panel */}
         {tunerOpen && (
-          <aside className="absolute top-3 right-3 z-20 w-72 rounded-xl border border-white/12 bg-neutral-950/90 p-4 shadow-2xl backdrop-blur-xl">
+          <aside className="absolute top-3 right-3 z-40 w-72 rounded-xl border border-white/12 bg-neutral-950/92 p-4 shadow-2xl backdrop-blur-xl">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-xs font-semibold tracking-wider uppercase text-amber-200">
                 Physics Tuner
@@ -286,9 +311,9 @@ export default function App() {
       </main>
 
       {/* Bottom Baseline Slider Bar */}
-      <footer className="relative z-10 flex items-center justify-center gap-3 border-t border-white/10 bg-neutral-950/80 px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-md">
+      <footer className="relative z-20 flex items-center justify-center gap-3 border-t border-white/10 bg-neutral-950/80 px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-md">
         <span className="hidden text-[11px] text-neutral-500 sm:inline">
-          Drag baseline to position · Pull striker back to shoot
+          Pull striker back to shoot · Drag baseline or slider to aim
         </span>
         <div className="flex w-full max-w-xs items-center gap-2.5">
           <span className="text-[10px] font-medium tracking-wider uppercase text-neutral-400">
@@ -300,7 +325,7 @@ export default function App() {
             max={1}
             step={0.005}
             value={Number.isFinite(hud.strikerX) ? Math.min(1, Math.max(0, hud.strikerX)) : 0.5}
-            disabled={!hud.allSleeping}
+            disabled={sliderDisabled}
             onChange={(e) => handleStrikerSlide(parseFloat(e.target.value))}
             className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-neutral-800 accent-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
             aria-label="Striker baseline position"
@@ -308,12 +333,22 @@ export default function App() {
         </div>
         <span
           className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-            hud.allSleeping
-              ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30'
-              : 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30'
+            hud.aiThinking
+              ? 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30'
+              : hud.allSleeping
+                ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30'
+                : 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30'
           }`}
         >
-          {hud.allSleeping ? 'Ready' : 'Simulating'}
+          {hud.phase === 'menu'
+            ? 'Menu'
+            : hud.phase === 'ended'
+              ? 'Finished'
+              : hud.aiThinking
+                ? 'AI Turn'
+                : hud.allSleeping
+                  ? 'Ready'
+                  : 'Simulating'}
         </span>
       </footer>
     </div>

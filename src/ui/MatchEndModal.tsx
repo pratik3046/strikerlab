@@ -1,0 +1,79 @@
+import type { QueenStatus } from '../engine/rules/types';
+import type { GameMode, PlayerIndex, PlayType } from '../engine/types';
+
+interface MatchEndModalProps {
+  mode: GameMode;
+  playType: PlayType;
+  winner: PlayerIndex | null;
+  scores: [number, number];
+  queenStatus: QueenStatus;
+  onRematch: () => void;
+  onMainMenu: () => void;
+}
+
+export default function MatchEndModal({
+  mode,
+  playType,
+  winner,
+  scores,
+  queenStatus,
+  onRematch,
+  onMainMenu,
+}: MatchEndModalProps) {
+  const p1Label = mode === 'carrom' ? 'White (P1)' : 'Player 1';
+  const p2Label = playType === 'vs-ai' ? 'AI' : mode === 'carrom' ? 'Black (P2)' : 'Player 2';
+  const winnerLabel = winner === 0 ? p1Label : winner === 1 ? p2Label : 'Draw';
+
+  const queenLabel =
+    queenStatus === 'covered-p0'
+      ? p1Label
+      : queenStatus === 'covered-p1'
+        ? p2Label
+        : 'Uncovered';
+
+  return (
+    <div className="absolute inset-0 z-30 flex items-center justify-center bg-neutral-950/65 p-4 backdrop-blur-sm">
+      <div className="w-full max-w-xs rounded-2xl border border-amber-300/25 bg-neutral-950/92 p-6 text-center shadow-2xl shadow-black/70 backdrop-blur-xl">
+        <div className="mb-1 text-[10px] font-semibold tracking-widest uppercase text-amber-400">
+          Match Complete
+        </div>
+        <h2 className="text-2xl font-bold text-amber-50">{winnerLabel} Wins!</h2>
+        <p className="mt-1 text-xs capitalize text-neutral-400">
+          {mode === 'carrom' ? 'Classic Carrom' : 'Freestyle Points'}
+        </p>
+
+        <div className="my-5 grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-neutral-900/70 p-3">
+          <div>
+            <div className="text-[10px] text-neutral-400">{p1Label}</div>
+            <div className="font-mono text-xl font-bold text-amber-200">{scores[0]}</div>
+          </div>
+          <div>
+            <div className="text-[10px] text-neutral-400">{p2Label}</div>
+            <div className="font-mono text-xl font-bold text-neutral-100">{scores[1]}</div>
+          </div>
+        </div>
+
+        <div className="mb-5 text-[11px] text-neutral-400">
+          Queen bonus: <span className="font-semibold text-rose-300">{queenLabel}</span>
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <button
+            type="button"
+            onClick={onRematch}
+            className="w-full rounded-xl bg-gradient-to-b from-amber-400 to-amber-500 py-2.5 text-sm font-bold text-neutral-950 shadow-lg shadow-amber-500/20 transition hover:from-amber-300 hover:to-amber-400"
+          >
+            Rematch
+          </button>
+          <button
+            type="button"
+            onClick={onMainMenu}
+            className="w-full rounded-xl border border-white/15 bg-neutral-900 py-2 text-xs font-semibold text-neutral-200 transition hover:border-white/30 hover:text-amber-100"
+          >
+            Main Menu
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
