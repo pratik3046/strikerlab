@@ -1,5 +1,17 @@
 # StrikerLab — Carrom Physics Sandbox
 
+## Phase 2 Completed
+
+Added zero-latency procedural Web Audio foley, pooled boric powder & glide trail effects, damped micro screen shake, darkening pocket drop animations, and unified desktop + mobile touch Pointer Events controls — without modifying `src/engine/`.
+
+### Phase 2 Files Added / Updated
+- `src/audio/soundEngine.ts` (new) — Web Audio API synthesizer with velocity-scaled coin clacks, hollow rosewood rail thuds, two-stage pocket drops, flick release, per-category throttling, and master compressor
+- `src/renderer/particles.ts` (new) — fixed-size object pools for boric powder puffs (`128`), glide trails (`160`), pocket drop animations (`24`), and damped micro screen shake
+- `src/input/controls.ts` (new) — unified mouse/touch Pointer Events controller with larger touch hit targets, pointer capture, dead-zone cancel, `R` reset, and `M` mute toggle
+- `src/renderer/drawGame.ts` (updated) — renders glide trails, pocket darkening falls, boric powder bursts, and board shake transform
+- `src/game/GameController.ts` (updated) — consumes `world.eventBuffer` to trigger audio/particles/shake and exposes `toggleMute()` / `isMuted()`
+- `src/App.tsx` (updated) — adds **Sound (M)** / **Muted (M)** toggle, `Phase 2` badge, and touch-safe viewport framing (`h-dvh`, `overscroll-none`, safe-area padding)
+
 ## Phase 1 Completed
 
 Built the decoupled, deterministic 2D Carrom physics engine, offscreen-cached board renderer, `GameController`, and thin React HUD shell with a live Physics Tuner panel. Mode types (`carrom` | `freestyle`) are wired from day one with zero React/DOM/Canvas dependencies inside `src/engine/`.
@@ -31,8 +43,9 @@ npm run dev
 - `npm run build` — passed (exit code 0)
 
 ### Controls
-- **Position striker:** Drag horizontally along the bottom baseline, or use the bottom **Striker** slider
-- **Aim & shoot:** Pull back directly on the striker and release
+- **Position striker:** Drag horizontally along the bottom baseline (touch-friendly band), or use the bottom **Striker** slider
+- **Aim & shoot:** Pull back directly on the striker and release (pull back into the dead zone to cancel)
+- **Mute / unmute audio:** Click **Sound (M)** / **Muted (M)** or press `M`
 - **Reset board:** Click **Reset (R)** or press `R`
 - **Tune physics:** Toggle **Physics Tuner** in the top bar
 

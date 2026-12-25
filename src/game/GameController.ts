@@ -1,14 +1,13 @@
+import { SoundEngine } from '../audio/soundEngine';
 import {
   BOARD_HALF,
   DEFAULT_PHYSICS_PARAMS,
   FIXED_DT,
   FRAME_THICKNESS,
   MAX_ACCUMULATOR_DT,
-  MAX_DRAG_DISTANCE,
   STRIKER_BASELINE_Y,
   STRIKER_MAX_X,
   STRIKER_MIN_X,
-  STRIKER_RADIUS,
   TOTAL_RENDER_SIZE,
 } from '../engine/constants';
 import {
@@ -19,10 +18,13 @@ import {
   resetStrikerToBaseline,
   stepPhysics,
 } from '../engine/physics';
+import { POCKETS } from '../engine/pockets';
 import type { GameMode, PhysicsParams, WorldState } from '../engine/types';
 import { clamp } from '../engine/vector';
+import { InputController } from '../input/controls';
 import { createBoardCache, type BoardCache } from '../renderer/boardCache';
 import { drawGame, type AimOverlayState, type BoardViewport } from '../renderer/drawGame';
+import { ParticleSystem } from '../renderer/particles';
 
 export interface HudSnapshot {
   mode: GameMode;
@@ -32,11 +34,10 @@ export interface HudSnapshot {
   allSleeping: boolean;
   shotCount: number;
   strikerX: number;
+  muted: boolean;
 }
 
 export type HudListener = (snapshot: HudSnapshot) => void;
-
-type DragMode = 'none' | 'aim' | 'baseline';
 
 export class GameController {
   private canvas: HTMLCanvasElement;
@@ -44,6 +45,10 @@ export class GameController {
   private boardCache: BoardCache;
   private world: WorldState;
   private params: PhysicsParams;
+
+  private sound: SoundEngine;
+  private particles: ParticleSystem;
+  private input: InputController;
 
   private rafId: number | null = null;
   private lastTimestamp = 0;
@@ -56,8 +61,6 @@ export class GameController {
   private dpr = 1;
   private viewport: BoardViewport = { offsetX: 0, offsetY: 0, scale: 1 };
 
-  private dragMode: DragMode = 'none';
-  private activePointerId: number | null = null;
   private aim: AimOverlayState = {
     isAiming: false,
     isDraggingBaseline: false,
@@ -85,12 +88,27 @@ export class GameController {
     this.world = createInitialWorld(initialMode);
     this.params = { ...DEFAULT_PHYSICS_PARAMS };
 
+    this.sound = new SoundEngine();
+    this.particles = new ParticleSystem();
+    this.input = new InputController(this.canvas, this.aim, {
+      canInteract: () => this.world.allSleeping,
+      getStriker: () => getStriker(this.world),
+      isPlacementClear: (x, y) => isStrikerPlacementClear(this.world, x, y),
+      clientToBoard: (clientX, clientY) => this.clientToBoard(clientX, clientY),
+      onUnlockAudio: () => this.sound.unlock(),
+      onLaunch: (nx, ny, dragRatio) => this.handleLaunch(nx, ny, dragRatio),
+      onBaselineChange: () => this.emitHud(false),
+      onResetBoard: () => this.resetBoard(),
+      onToggleMute: () => {
+        this.toggleMute();
+      },
+    });
+
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     if (this.canvas.parentElement) {
       this.resizeObserver.observe(this.canvas.parentElement);
     }
 
-    this.bindEvents();
     this.handleResize();
     this.emitHud(true);
     this.startLoop();
@@ -102,11 +120,8 @@ export class GameController {
       this.rafId = null;
     }
     this.resizeObserver.disconnect();
-    this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
-    window.removeEventListener('pointermove', this.handlePointerMove);
-    window.removeEventListener('pointerup', this.handlePointerUp);
-    window.removeEventListener('pointercancel', this.handlePointerUp);
-    window.removeEventListener('keydown', this.handleKeyDown);
+    this.input.destroy();
+    this.sound.destroy();
   }
 
   public resetBoard(mode?: GameMode): void {
@@ -115,7 +130,8 @@ export class GameController {
     this.shotCount = 0;
     this.awaitingTurnReset = false;
     this.accumulator = 0;
-    this.cancelDrag();
+    this.input.cancelDrag();
+    this.particles.reset();
     this.aim.placementValid = true;
     this.emitHud(true);
   }
@@ -125,6 +141,17 @@ export class GameController {
       return;
     }
     this.resetBoard(mode);
+  }
+
+  public toggleMute(): boolean {
+    this.sound.unlock();
+    const muted = this.sound.toggleMute();
+    this.emitHud(true);
+    return muted;
+  }
+
+  public isMuted(): boolean {
+    return this.sound.isMuted();
   }
 
   public setStrikerPositionNormalized(t: number): void {
@@ -152,22 +179,105 @@ export class GameController {
     return this.params;
   }
 
-  private bindEvents(): void {
-    this.canvas.addEventListener('pointerdown', this.handlePointerDown);
-    window.addEventListener('pointermove', this.handlePointerMove);
-    window.addEventListener('pointerup', this.handlePointerUp);
-    window.addEventListener('pointercancel', this.handlePointerUp);
-    window.addEventListener('keydown', this.handleKeyDown);
+  private handleLaunch(nx: number, ny: number, dragRatio: number): void {
+    const striker = getStriker(this.world);
+    // Ease power curve slightly so gentle touch shots feel precise and full pulls rip.
+    const power = Math.pow(dragRatio, 1.15);
+    const speed = power * this.params.maxLaunchSpeed;
+    launchStriker(this.world, nx * speed, ny * speed);
+    this.shotCount += 1;
+    this.awaitingTurnReset = true;
+
+    this.sound.playFlick(dragRatio);
+    this.particles.spawnFlickPuff(
+      striker.x - nx * striker.radius * 0.65,
+      striker.y - ny * striker.radius * 0.65,
+      nx,
+      ny,
+      dragRatio,
+    );
+    this.emitHud(true);
   }
 
-  private handleKeyDown = (event: KeyboardEvent): void => {
-    if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
+  private processWorldEvents(): void {
+    const count = this.world.eventCount;
+    if (count === 0) {
       return;
     }
-    if (event.key === 'r' || event.key === 'R') {
-      this.resetBoard();
+    const events = this.world.eventBuffer;
+    const pieces = this.world.pieces;
+    const strikerId = this.world.strikerId;
+
+    for (let i = 0; i < count; i++) {
+      const ev = events[i];
+      const piece = pieces[ev.pieceId];
+      if (!piece) {
+        continue;
+      }
+
+      if (ev.type === 'piece-hit') {
+        const other = pieces[ev.otherId];
+        const isStrikerImpact = ev.pieceId === strikerId || ev.otherId === strikerId;
+        this.sound.playCoinHit(ev.speed, isStrikerImpact);
+
+        if (other && ev.speed > 95) {
+          const midX = (piece.x + other.x) * 0.5;
+          const midY = (piece.y + other.y) * 0.5;
+          const puffCount = Math.round(2 + Math.min(7, ev.speed / 160));
+          this.particles.spawnPowderBurst(midX, midY, puffCount, ev.speed);
+        }
+
+        if (ev.speed > 420) {
+          const shake = ((ev.speed - 420) / 900) * (isStrikerImpact ? 3.8 : 2.1);
+          this.particles.addShake(shake);
+        }
+      } else if (ev.type === 'rail-hit') {
+        this.sound.playRailHit(ev.speed);
+        if (ev.speed > 130) {
+          this.particles.spawnPowderBurst(piece.x, piece.y, 4, ev.speed);
+        }
+        if (ev.speed > 480) {
+          this.particles.addShake(((ev.speed - 480) / 900) * 2.4);
+        }
+      } else if (ev.type === 'pocket') {
+        this.sound.playPocketDrop(ev.speed);
+        const pocket = ev.pocketIndex >= 0 ? POCKETS[ev.pocketIndex] : null;
+        if (pocket) {
+          this.particles.spawnPocketFall(
+            piece.x,
+            piece.y,
+            pocket.x,
+            pocket.y,
+            piece.radius,
+            piece.kind,
+          );
+          this.particles.spawnPowderBurst(pocket.x, pocket.y, 6, Math.max(200, ev.speed * 0.6));
+          this.particles.addShake(1.6);
+        }
+      }
     }
-  };
+  }
+
+  private emitGlideTrails(): void {
+    // Sample every 2nd physics tick to keep trails silky without flooding the pool
+    if ((this.world.tick & 1) !== 0) {
+      return;
+    }
+    const pieces = this.world.pieces;
+    const strikerId = this.world.strikerId;
+    for (let i = 0; i < pieces.length; i++) {
+      const p = pieces[i];
+      if (!p.active || p.pocketed) {
+        continue;
+      }
+      const speedSq = p.vx * p.vx + p.vy * p.vy;
+      const isStriker = p.id === strikerId;
+      const thresholdSq = isStriker ? 240 * 240 : 340 * 340;
+      if (speedSq >= thresholdSq) {
+        this.particles.spawnTrail(p.x, p.y, p.radius, isStriker);
+      }
+    }
+  }
 
   private handleResize(): void {
     const parent = this.canvas.parentElement;
@@ -193,7 +303,7 @@ export class GameController {
     this.canvas.style.height = `${height}px`;
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
-    const pad = 16;
+    const pad = width < 480 ? 8 : 16;
     const availW = Math.max(100, width - pad * 2);
     const availH = Math.max(100, height - pad * 2);
     const boardPixelSize = Math.min(availW, availH);
@@ -216,126 +326,11 @@ export class GameController {
     };
   }
 
-  private handlePointerDown = (event: PointerEvent): void => {
-    if (event.button !== 0 || !this.world.allSleeping) {
-      return;
-    }
-
-    const pt = this.clientToBoard(event.clientX, event.clientY);
-    const striker = getStriker(this.world);
-    if (!striker.active || striker.pocketed) {
-      return;
-    }
-
-    const dx = pt.x - striker.x;
-    const dy = pt.y - striker.y;
-    const dist = Math.sqrt(dx * dx + dy * dy);
-
-    // Grabbing directly on the striker starts slingshot aiming
-    if (dist <= STRIKER_RADIUS * 1.45) {
-      this.activePointerId = event.pointerId;
-      this.dragMode = 'aim';
-      this.aim.isAiming = true;
-      this.aim.isDraggingBaseline = false;
-      this.aim.placementValid = isStrikerPlacementClear(this.world, striker.x, striker.y);
-      this.updateAimVector(pt.x, pt.y);
-      this.canvas.setPointerCapture(event.pointerId);
-      event.preventDefault();
-      return;
-    }
-
-    // Grabbing anywhere else along the bottom baseline slides the striker horizontally
-    const onBaselineBand =
-      pt.x >= STRIKER_MIN_X - 24 &&
-      pt.x <= STRIKER_MAX_X + 24 &&
-      Math.abs(pt.y - STRIKER_BASELINE_Y) <= 34;
-
-    if (onBaselineBand) {
-      this.activePointerId = event.pointerId;
-      this.dragMode = 'baseline';
-      this.aim.isAiming = false;
-      this.aim.isDraggingBaseline = true;
-      striker.x = clamp(pt.x, STRIKER_MIN_X, STRIKER_MAX_X);
-      striker.y = STRIKER_BASELINE_Y;
-      this.aim.placementValid = isStrikerPlacementClear(this.world, striker.x, striker.y);
-      this.canvas.setPointerCapture(event.pointerId);
-      this.emitHud(true);
-      event.preventDefault();
-    }
-  };
-
-  private handlePointerMove = (event: PointerEvent): void => {
-    if (this.dragMode === 'none' || event.pointerId !== this.activePointerId) {
-      return;
-    }
-
-    const pt = this.clientToBoard(event.clientX, event.clientY);
-    const striker = getStriker(this.world);
-
-    if (this.dragMode === 'aim') {
-      this.updateAimVector(pt.x, pt.y);
-    } else if (this.dragMode === 'baseline') {
-      striker.x = clamp(pt.x, STRIKER_MIN_X, STRIKER_MAX_X);
-      striker.y = STRIKER_BASELINE_Y;
-      this.aim.placementValid = isStrikerPlacementClear(this.world, striker.x, striker.y);
-      this.emitHud(false);
-    }
-  };
-
-  private handlePointerUp = (event: PointerEvent): void => {
-    if (this.dragMode === 'none' || event.pointerId !== this.activePointerId) {
-      return;
-    }
-
-    if (this.dragMode === 'aim' && this.aim.placementValid && this.aim.dragRatio > 0.06) {
-      const pullLen = Math.sqrt(this.aim.pullX * this.aim.pullX + this.aim.pullY * this.aim.pullY);
-      if (pullLen > 1e-4) {
-        const nx = this.aim.pullX / pullLen;
-        const ny = this.aim.pullY / pullLen;
-        // Ease power curve slightly so gentle touch shots feel precise and full pulls rip.
-        const power = Math.pow(this.aim.dragRatio, 1.15);
-        const speed = power * this.params.maxLaunchSpeed;
-        launchStriker(this.world, nx * speed, ny * speed);
-        this.shotCount += 1;
-        this.awaitingTurnReset = true;
-        this.emitHud(true);
-      }
-    }
-
-    if (this.canvas.hasPointerCapture(event.pointerId)) {
-      this.canvas.releasePointerCapture(event.pointerId);
-    }
-    this.cancelDrag();
-  };
-
-  private updateAimVector(pointerX: number, pointerY: number): void {
-    const striker = getStriker(this.world);
-    // Pull back to shoot forward (slingshot vector = striker - pointer)
-    const pullX = striker.x - pointerX;
-    const pullY = striker.y - pointerY;
-    const len = Math.sqrt(pullX * pullX + pullY * pullY);
-
-    this.aim.pullX = pullX;
-    this.aim.pullY = pullY;
-    this.aim.dragRatio = clamp(len / MAX_DRAG_DISTANCE, 0, 1);
-  }
-
-  private cancelDrag(): void {
-    this.dragMode = 'none';
-    this.activePointerId = null;
-    this.aim.isAiming = false;
-    this.aim.isDraggingBaseline = false;
-    this.aim.pullX = 0;
-    this.aim.pullY = 0;
-    this.aim.dragRatio = 0;
-  }
-
   private findSafeBaselineX(preferredX: number): number {
     const clampedPreferred = clamp(preferredX, STRIKER_MIN_X, STRIKER_MAX_X);
     if (isStrikerPlacementClear(this.world, clampedPreferred, STRIKER_BASELINE_Y)) {
       return clampedPreferred;
     }
-    // Search outward in small increments along the baseline for the closest clear slot.
     for (let offset = 10; offset <= STRIKER_MAX_X - STRIKER_MIN_X; offset += 10) {
       const right = clampedPreferred + offset;
       if (right <= STRIKER_MAX_X && isStrikerPlacementClear(this.world, right, STRIKER_BASELINE_Y)) {
@@ -359,6 +354,8 @@ export class GameController {
         this.accumulator += rawDt;
         while (this.accumulator >= FIXED_DT) {
           stepPhysics(this.world, FIXED_DT, this.params);
+          this.processWorldEvents();
+          this.emitGlideTrails();
           this.accumulator -= FIXED_DT;
           if (this.world.allSleeping) {
             this.accumulator = 0;
@@ -366,6 +363,8 @@ export class GameController {
           }
         }
       }
+
+      this.particles.update(rawDt);
 
       if (this.awaitingTurnReset && this.world.allSleeping) {
         this.awaitingTurnReset = false;
@@ -383,6 +382,7 @@ export class GameController {
         this.boardCache,
         this.world,
         this.aim,
+        this.particles,
       );
 
       if (now - this.lastHudEmit > 120) {
@@ -420,6 +420,7 @@ export class GameController {
       allSleeping: this.world.allSleeping,
       shotCount: this.shotCount,
       strikerX: (striker.x - STRIKER_MIN_X) / (STRIKER_MAX_X - STRIKER_MIN_X),
+      muted: this.sound.isMuted(),
     });
   }
 }

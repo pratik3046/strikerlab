@@ -11,6 +11,7 @@ const INITIAL_HUD: HudSnapshot = {
   allSleeping: true,
   shotCount: 0,
   strikerX: 0.5,
+  muted: false,
 };
 
 interface SliderConfig {
@@ -117,6 +118,10 @@ export default function App() {
     controllerRef.current?.setStrikerPositionNormalized(value);
   };
 
+  const handleToggleMute = () => {
+    controllerRef.current?.toggleMute();
+  };
+
   const handleParamChange = (key: keyof PhysicsParams, value: number) => {
     setParams((prev) => {
       const next = { ...prev, [key]: value };
@@ -132,7 +137,7 @@ export default function App() {
   };
 
   return (
-    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-neutral-950 text-neutral-100">
+    <div className="relative flex h-dvh w-screen flex-col overflow-hidden overscroll-none bg-neutral-950 text-neutral-100 select-none">
       {/* Subtle radial studio backdrop */}
       <div
         className="pointer-events-none absolute inset-0"
@@ -151,7 +156,7 @@ export default function App() {
               StrikerLab
             </h1>
             <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-medium tracking-wide text-neutral-300">
-              Phase 1
+              Phase 2
             </span>
           </div>
 
@@ -193,6 +198,21 @@ export default function App() {
               {hud.lastShotSpeed} <span className="text-[10px] text-neutral-500">u/s</span>
             </span>
           </div>
+
+          <button
+            type="button"
+            onClick={handleToggleMute}
+            aria-label={hud.muted ? 'Unmute audio' : 'Mute audio'}
+            aria-pressed={hud.muted}
+            title="Toggle Sound (M)"
+            className={`rounded-md border px-2.5 py-1 text-xs font-medium transition ${
+              hud.muted
+                ? 'border-rose-400/40 bg-rose-500/15 text-rose-200 hover:border-rose-400/60'
+                : 'border-white/15 bg-neutral-900 text-neutral-200 hover:border-amber-400/50 hover:text-amber-200'
+            }`}
+          >
+            {hud.muted ? 'Muted (M)' : 'Sound (M)'}
+          </button>
 
           <button
             type="button"
@@ -266,7 +286,7 @@ export default function App() {
       </main>
 
       {/* Bottom Baseline Slider Bar */}
-      <footer className="relative z-10 flex items-center justify-center gap-4 border-t border-white/10 bg-neutral-950/80 px-4 py-2 backdrop-blur-md">
+      <footer className="relative z-10 flex items-center justify-center gap-3 border-t border-white/10 bg-neutral-950/80 px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-md">
         <span className="hidden text-[11px] text-neutral-500 sm:inline">
           Drag baseline to position · Pull striker back to shoot
         </span>

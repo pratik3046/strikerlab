@@ -1,6 +1,7 @@
 import { FRAME_THICKNESS, MAX_DRAG_DISTANCE } from '../engine/constants';
 import type { Piece, WorldState } from '../engine/types';
 import type { BoardCache } from './boardCache';
+import type { ParticleSystem } from './particles';
 
 export interface AimOverlayState {
   isAiming: boolean;
@@ -273,11 +274,15 @@ export function drawGame(
   boardCache: BoardCache,
   world: WorldState,
   aim: AimOverlayState,
+  particles?: ParticleSystem,
 ): void {
   ctx.clearRect(0, 0, cssWidth, cssHeight);
 
+  const shakeX = particles ? particles.shakeX : 0;
+  const shakeY = particles ? particles.shakeY : 0;
+
   ctx.save();
-  ctx.translate(viewport.offsetX, viewport.offsetY);
+  ctx.translate(viewport.offsetX + shakeX * viewport.scale, viewport.offsetY + shakeY * viewport.scale);
   ctx.scale(viewport.scale, viewport.scale);
 
   // 1. Cached static wooden board + markings
@@ -292,13 +297,19 @@ export function drawGame(
   // 2. Transform into logical 740x740 playing surface coordinate space
   ctx.translate(FRAME_THICKNESS, FRAME_THICKNESS);
 
-  // 3. Draw aim overlay underneath the striker for crisp readability
+  // 3. Soft chalk glide trails and darkening pocket-fall silhouettes
+  if (particles) {
+    particles.drawTrails(ctx);
+    particles.drawPocketAnims(ctx);
+  }
+
+  // 4. Draw aim overlay underneath the striker for crisp readability
   const striker = world.pieces[world.strikerId];
   if (striker && striker.active && !striker.pocketed) {
     drawAimGuide(ctx, striker, aim);
   }
 
-  // 4. Draw coins
+  // 5. Draw coins
   const pieces = world.pieces;
   for (let i = 0; i < pieces.length; i++) {
     const p = pieces[i];
@@ -308,9 +319,14 @@ export function drawGame(
     drawCoin(ctx, p);
   }
 
-  // 5. Draw striker on top
+  // 6. Draw striker on top
   if (striker && striker.active && !striker.pocketed) {
     drawStriker(ctx, striker, world.allSleeping, aim.placementValid, aim.isDraggingBaseline);
+  }
+
+  // 7. Boric powder puff motes above moving pieces
+  if (particles) {
+    particles.drawParticles(ctx);
   }
 
   ctx.restore();
