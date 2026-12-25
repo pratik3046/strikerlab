@@ -100,11 +100,12 @@ export default function StartMenu({
           <div className="mb-1.5 text-[11px] font-semibold tracking-[0.12em] uppercase text-[#A8957E]">
             Game Mode
           </div>
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-3 gap-2">
             {(
               [
-                { id: 'carrom', label: 'Carrom', sub: 'Classic White / Black' },
-                { id: 'freestyle', label: 'Freestyle', sub: 'Points · First to 120' },
+                { id: 'carrom', label: 'Carrom', sub: 'Queen & Cover' },
+                { id: 'disc-pool', label: 'Disc Pool', sub: 'Fast · No Queen' },
+                { id: 'freestyle', label: 'Freestyle', sub: 'First to 120' },
               ] as const
             ).map((opt) => {
               const selected = mode === opt.id;
@@ -114,39 +115,27 @@ export default function StartMenu({
                   type="button"
                   disabled={online.status === 'waiting'}
                   onClick={() => setMode(opt.id)}
-                  className={`relative rounded-xl border px-3 py-2.5 text-left transition disabled:opacity-60 ${
+                  className={`relative rounded-xl border px-2 py-2.5 text-left transition disabled:opacity-60 ${
                     selected
                       ? 'border-[#F2C15A]/75 bg-[#16653E]/25 text-[#F6EBDA]'
                       : 'border-[#C9A45C]/20 bg-[#261D16] text-[#CBB89E] hover:border-[#C9A45C]/50 hover:text-[#F6EBDA]'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-1.5">
-                    <div className="flex items-center gap-1.5">
-                      {opt.id === 'carrom' ? (
-                        <svg viewBox="0 0 20 20" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
-                          <circle cx="10" cy="10" r="8" fill="#EFE0C4" stroke="#1C1917" strokeWidth="1.2" />
-                          <circle cx="10" cy="10" r="4" fill="#C91E20" />
-                        </svg>
-                      ) : (
-                        <svg viewBox="0 0 20 20" className="h-3.5 w-3.5 shrink-0 text-[#F2C15A]" fill="currentColor" aria-hidden="true">
-                          <path d="M10 2l2.1 5.2L17.5 8l-4.1 3.7 1.2 5.4L10 14.3 5.4 17.1l1.2-5.4L2.5 8l5.4-.8L10 2z" />
-                        </svg>
-                      )}
-                      <span className="text-sm font-semibold">{opt.label}</span>
-                    </div>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="truncate text-xs font-semibold sm:text-[13px]">{opt.label}</span>
                     {selected && (
-                      <span className="h-2 w-2 rounded-full bg-[#F2C15A]" />
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#F2C15A]" />
                     )}
                   </div>
-                  <div className="mt-0.5 text-[10px] text-[#A8957E]">{opt.sub}</div>
+                  <div className="mt-0.5 truncate text-[10px] text-[#A8957E]">{opt.sub}</div>
                 </button>
               );
             })}
           </div>
         </div>
 
-        {/* YOUR COINS Selector (Classic Carrom only) */}
-        {mode === 'carrom' && (
+        {/* YOUR COINS Selector (Classic Carrom & Disc Pool only) */}
+        {mode !== 'freestyle' && (
           <div className="mb-4">
             <div className="mb-1.5 text-[11px] font-semibold tracking-[0.12em] uppercase text-[#A8957E]">
               Your Coins

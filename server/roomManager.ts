@@ -89,7 +89,8 @@ export class RoomManager {
     preferredColor: CoinColor = 'white',
   ): { room: RoomRecord; seat: SeatRecord } {
     this.cleanupStaleRooms();
-    const safeMode: GameMode = mode === 'freestyle' ? 'freestyle' : 'carrom';
+    const safeMode: GameMode =
+      mode === 'freestyle' ? 'freestyle' : mode === 'disc-pool' ? 'disc-pool' : 'carrom';
     const safeColor: CoinColor = preferredColor === 'black' ? 'black' : 'white';
     const code = generateRoomCode(this.rooms);
     const ruleEngine = getRuleEngine(safeMode);

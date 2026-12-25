@@ -20,21 +20,6 @@ export interface ScoreboardProps {
   online: OnlineLobbyState;
 }
 
-function queenStatusShort(status: QueenStatus, p2Short: string): string {
-  switch (status) {
-    case 'board':
-      return 'Board';
-    case 'pending-p0':
-      return 'Cover P1';
-    case 'pending-p1':
-      return `Cover ${p2Short}`;
-    case 'covered-p0':
-      return 'P1 ✓';
-    case 'covered-p1':
-      return `${p2Short} ✓`;
-  }
-}
-
 function PlayerAvatar({
   initials,
   isAi,
@@ -182,7 +167,6 @@ export default function Scoreboard({
   pocketedByPlayer,
   targetScore,
   queenStatus,
-  dueCoins,
   toastMessage,
   toastKey,
   aiThinking,
@@ -190,28 +174,32 @@ export default function Scoreboard({
   turnTimeLimitSec,
   online,
 }: ScoreboardProps) {
+  const isColorMode = mode === 'carrom' || mode === 'disc-pool';
   const isOnline = online.active;
   const p1ColorLabel = playerColors[0] === 'white' ? 'White' : 'Black';
   const p2ColorLabel = playerColors[1] === 'white' ? 'White' : 'Black';
-  const p1Name = isOnline && online.yourSeat === 0 ? 'You' : mode === 'carrom' ? p1ColorLabel : 'P1';
-  const p2Short = isOnline ? 'P2' : playType === 'vs-ai' ? 'AI' : 'P2';
+  const p1Name = isOnline && online.yourSeat === 0 ? 'You' : isColorMode ? p1ColorLabel : 'P1';
   const p2Name = isOnline
     ? online.yourSeat === 1
       ? 'You'
-      : mode === 'carrom'
+      : isColorMode
         ? p2ColorLabel
         : 'P2'
     : playType === 'vs-ai'
       ? 'AI'
-      : mode === 'carrom'
+      : isColorMode
         ? p2ColorLabel
         : 'P2';
 
-  const isQueenPending = queenStatus === 'pending-p0' || queenStatus === 'pending-p1';
-  const isQueenCovered = queenStatus === 'covered-p0' || queenStatus === 'covered-p1';
+  const modeLabel =
+    mode === 'carrom' ? 'CLASSIC' : mode === 'disc-pool' ? 'DISC POOL' : 'FREESTYLE';
+  const p0QueenCovered = mode !== 'disc-pool' && queenStatus === 'covered-p0';
+  const p1QueenCovered = mode !== 'disc-pool' && queenStatus === 'covered-p1';
+  const p0QueenPending = mode !== 'disc-pool' && queenStatus === 'pending-p0';
+  const p1QueenPending = mode !== 'disc-pool' && queenStatus === 'pending-p1';
 
-  const p1Display = mode === 'carrom' ? pocketedByPlayer[0] : scores[0];
-  const p2Display = mode === 'carrom' ? pocketedByPlayer[1] : scores[1];
+  const p1Display = isColorMode ? pocketedByPlayer[0] : scores[0];
+  const p2Display = isColorMode ? pocketedByPlayer[1] : scores[1];
 
   return (
     <div
@@ -240,9 +228,12 @@ export default function Scoreboard({
               >
                 {p1Name}
               </span>
-              {dueCoins[0] > 0 && (
-                <span className="rounded bg-rose-500/25 px-1 py-0.5 text-[9px] font-semibold text-rose-300">
-                  -{dueCoins[0]}
+              {(p0QueenCovered || p0QueenPending) && (
+                <span
+                  className={p0QueenPending ? 'animate-pulse' : ''}
+                  title={p0QueenCovered ? 'Queen Covered' : 'Cover Queen'}
+                >
+                  <CoinBadge kind="queen" />
                 </span>
               )}
             </div>
@@ -254,7 +245,7 @@ export default function Scoreboard({
                 {p1Display}
               </span>
               <CoinBadge kind={playerColors[0]} />
-              {mode === 'carrom' ? (
+              {isColorMode ? (
                 <span className="text-[10px] font-medium text-neutral-500">/{targetScore}</span>
               ) : (
                 <span className="hidden text-[10px] font-medium text-neutral-500 sm:inline">
@@ -265,24 +256,12 @@ export default function Scoreboard({
           </div>
         </div>
 
-        {/* Center Focal Indicator (Queen Status / Mode / Ping) */}
-        <div className="flex flex-col items-center gap-1">
-          <div
-            className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-semibold whitespace-nowrap ${
-              isQueenPending
-                ? 'animate-pulse border-[#C91E20]/80 bg-[#3B1717] text-[#F9C6C6]'
-                : isQueenCovered
-                  ? 'border-[#16653E]/80 bg-[#134E32]/65 text-[#D8F3E5]'
-                  : 'border-[#C9A45C]/28 bg-[#261D16] text-[#F6EBDA]'
-            }`}
-          >
-            <span className="h-2.5 w-2.5 rounded-full bg-[#C91E20] ring-1 ring-[#F6EBDA]/30" />
-            <span>{queenStatusShort(queenStatus, p2Short)}</span>
+        {/* Center Focal Indicator (Active Game Mode + Turn Status — no Queen pill here) */}
+        <div className="flex flex-col items-center gap-0.5">
+          <div className="rounded-full border border-[#C9A45C]/35 bg-[#261D16] px-3 py-0.5 text-[10px] font-bold tracking-[0.14em] uppercase whitespace-nowrap text-[#F2C15A]">
+            {modeLabel}
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="text-[9px] font-medium tracking-wider uppercase text-[#A8957E]">
-              {mode === 'carrom' ? 'Classic' : 'Freestyle'}
-            </span>
             {isOnline && online.pingMs !== null && (
               <span
                 className={`rounded px-1 font-mono text-[9px] font-semibold ${
@@ -301,7 +280,7 @@ export default function Scoreboard({
           {toastMessage && (
             <span
               key={toastKey}
-              className="max-w-[160px] truncate text-center text-[10px] font-medium text-amber-200/90 sm:max-w-[220px]"
+              className="max-w-[160px] truncate text-center text-[10px] font-medium text-[#E9DFC6]/90 sm:max-w-[220px]"
               title={toastMessage}
             >
               {toastMessage}
@@ -313,9 +292,12 @@ export default function Scoreboard({
         <div className="flex items-center justify-end gap-2 sm:gap-2.5">
           <div className="flex min-w-0 flex-col items-end leading-none">
             <div className="flex items-center gap-1.5">
-              {dueCoins[1] > 0 && (
-                <span className="rounded bg-rose-500/25 px-1 py-0.5 text-[9px] font-semibold text-rose-300">
-                  -{dueCoins[1]}
+              {(p1QueenCovered || p1QueenPending) && (
+                <span
+                  className={p1QueenPending ? 'animate-pulse' : ''}
+                  title={p1QueenCovered ? 'Queen Covered' : 'Cover Queen'}
+                >
+                  <CoinBadge kind="queen" />
                 </span>
               )}
               {aiThinking && (
@@ -331,7 +313,7 @@ export default function Scoreboard({
               </span>
             </div>
             <div className="mt-1 flex items-center gap-1.5">
-              {mode === 'carrom' ? (
+              {isColorMode ? (
                 <span className="text-[10px] font-medium text-neutral-500">/{targetScore}</span>
               ) : (
                 <span className="hidden text-[10px] font-medium text-neutral-500 sm:inline">

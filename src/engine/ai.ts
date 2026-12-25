@@ -111,6 +111,9 @@ function targetValueWeight(
   cfg: DifficultyConfig,
 ): number {
   if (kind === 'queen') {
+    if (ruleState.mode === 'disc-pool') {
+      return 0;
+    }
     return cfg.queenWeight * (ruleState.mode === 'freestyle' ? 1.4 : 1.15);
   }
   if (ruleState.mode === 'freestyle') {

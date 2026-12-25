@@ -69,6 +69,9 @@ function isBaselineSlotClear(world, x, y, strikerId) {
 }
 function targetValueWeight(kind, ruleState, cfg) {
     if (kind === 'queen') {
+        if (ruleState.mode === 'disc-pool') {
+            return 0;
+        }
         return cfg.queenWeight * (ruleState.mode === 'freestyle' ? 1.4 : 1.15);
     }
     if (ruleState.mode === 'freestyle') {

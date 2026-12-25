@@ -52,8 +52,10 @@ function recordEvent(world, type, pieceId, otherId, speed, pocketIndex) {
 export function createInitialWorld(mode = 'carrom') {
     const pieces = [];
     let nextId = 0;
-    // Queen at the exact center
-    pieces.push(createPiece(nextId++, 'queen', BOARD_HALF, BOARD_HALF, COIN_RADIUS, QUEEN_MASS));
+    // Queen at the exact center (omitted in Disc Pool mode — 9 White + 9 Black = 18 coins)
+    if (mode !== 'disc-pool') {
+        pieces.push(createPiece(nextId++, 'queen', BOARD_HALF, BOARD_HALF, COIN_RADIUS, QUEEN_MASS));
+    }
     // Inner ring (6 coins): alternating white and black
     const innerRingDist = COIN_RADIUS * 2.02;
     for (let i = 0; i < 6; i++) {

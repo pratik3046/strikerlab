@@ -1,121 +1,56 @@
-# StrikerLab — Carrom Physics Sandbox
+# StrikerLab — Browser Carrom Game
 
-- **`src/renderer/drawGame.ts`:** Fixed the `globalAlpha` leak across consecutive coin blits (each render pass and specular overlay is now wrapped in `ctx.save()` / `ctx.restore()` with explicit `globalAlpha = 1` and `globalCompositeOperation = 'source-over'` resets before every coin and striker blit). Restored 100% solid opaque turned-wood coin sprites (`white`, `black`, `queen`) and ivory striker while keeping the unrotated world-space rim catchlight cleanly isolated.
+StrikerLab is a browser-based 2D Carrom game built with TypeScript, Vite, React, Tailwind CSS v4, HTML5 Canvas 2D, and a Node.js + Express + Socket.IO backend for online 1v1 multiplayer.
 
-## Material-Distinct Audio & Classic Color Choice
+The core physics engine, rules engine, and AI live inside `src/engine/` as pure TypeScript with zero DOM, React, or Canvas dependencies so the exact same simulation runs deterministically in both the browser and the multiplayer server.
 
-- **`src/audio/soundEngine.ts`:** Replaced generic clacks with pair-specific Web Audio synthesis (`playPairCollision` with `±4%` jitter and `>= 25 ms` per-pair cooldowns): `white–white` (`1850/2900 Hz`), `black–black` (`1250/2100 Hz`), `black–white` (`1500/2550 Hz`), `striker–white` (`1900/2420 Hz`), `striker–black` (`1320/2250 Hz`), `queen` lacquer sheen (`+120 Hz`), and distinct `striker–rail` / `coin–rail` thuds. Added `playPocketThud()`, `playScoreChime()` (`E5→A5`), `playQueenPocketChime()` (`E5→G#5→B5`), `playQueenCoveredChord()`, and `playFoulSound()` (`C4→G3`).
-- **Player Coin Color Choice (`White` / `Black`):** Added `CoinColor` & `preferredColor` (`src/engine/types.ts`), wired `playerColors` through `classicCarrom.ts` / `freestyle.ts`, synced `player0Color` across `server/` & `socketClient.ts`, and added the **`YOUR COINS`** selector (Classic Carrom only) in `StartMenu.tsx` with dynamic coin badges and labels in `Scoreboard.tsx` and `MatchEndModal.tsx`.
+---
 
-## Per-Turn Shot Timer (15s) & Physics Tuning Modal
+## Modes & Play Types
 
-Updated the synchronized shot clock to **15 seconds** and revamped the Physics Tuning panel to match the walnut, brass, ivory, and emerald design system (zero changes to `src/engine/` physics math or rules):
-- **`src/net/protocol.ts`:** Set shared `TURN_TIME_LIMIT_MS = 15_000` (single source of truth for both client `GameController.ts` and server `roomManager.ts`/`index.ts`).
-- **`src/ui/Scoreboard.tsx`:** Calibrated countdown ring colors for 15s (`15–9s` gold `#F2C15A`, `8–6s` amber `#F59E0B`, `5–1s` crimson `#E11D2A` pulse + Web Audio ticks).
-- **`src/ui/PhysicsModal.tsx` (new):** Glass-free centered walnut modal (`#1E1712` / `#261D16`, brass hairline divider, `max-h-[82dvh]` scroll region, `Escape` / `×` cancels draft) with draft state, tactile sliders, safe clamped `localStorage` persistence (`strikerlab_physics_v1`), **Online 1v1 lock**, and pinned **`Default`** / **`Save`** buttons that apply, persist, close the modal, resume the shot timer, and show a confirmation toast.
-- **`src/game/GameController.ts` & `src/App.tsx`:** Added `showToast()`, loads persisted physics safely on startup, pauses the shot timer while the Physics modal is open, and wires Save/Default cleanly.
+### Game Modes
+- **Classic Carrom (`carrom`):** 19 coins (9 White, 9 Black, 1 red Queen). Each player is assigned a coin color (`White` or `Black`) and must clear their own coins. The Queen requires a cover shot.
+- **Disc Pool (`disc-pool`):** 18 coins (9 White, 9 Black, no Queen). Each player shoots their assigned color; first player to pocket all 9 of their own coins wins immediately.
+- **Freestyle (`freestyle`):** 19 coins. Any coin scores points (`White = 20`, `Black = 10`, `Queen = 50` with cover). First to `120` points or highest score when the board clears wins.
 
-- **`src/ui/PhysicsModal.tsx` & `src/ui/StartMenu.tsx`:** Hoisted both modals (plus `MatchEndModal`) outside the `overflow-hidden` board container in `src/App.tsx` as top-level `fixed inset-0 z-50 bg-[#0D0A08]/80` overlays (zero `backdrop-blur-*`). Styled `PhysicsModal` with pinned header/footer and custom slim walnut/brass `.club-scroll` scrollbar (`src/index.css`). Revamped `StartMenu` with the 8-point compass striker emblem, `STRIKERLAB` wordmark, inline SVG mode/player icons, emerald/brass active cards, and emerald felt `Start Match` button.
+### Play Types
+- **vs AI (`vs-ai`):** Ghost-ball raycast AI across `easy`, `medium`, and `hard` difficulties. In Disc Pool, the AI targets only its assigned coin color with no Queen logic.
+- **Local 2-Player (`local-2p`):** Pass-and-play on one device with baseline striker draggers at both the top and bottom ends (inactive side dimmed).
+- **Online 1v1 (`online`):** Real-time multiplayer using shot-vector synchronization, 6-character room codes, throttled aim previews (~14 Hz), deterministic FNV-1a post-turn checksums, RTT ping display, 30 s `playerToken` reconnection grace window, and mutual rematch.
 
-## Luxury Clubroom Navbar & Shell Revamp
+### Core Rules & Timer
+- **Player Color Selection:** In Classic Carrom and Disc Pool, Player 0 can choose `White` or `Black` (`YOUR COINS` selector in the start menu), synced as `player0Color` across both client and server.
+- **0-Score Striker Foul Rule:** Scratching with `0` score/pocketed coins causes zero deduction, zero negative score, and no pending due/debt counter (`"Foul — turn passed"`). Deducts and returns 1 coin (or `-10 pts` clamped at `>= 0` in Freestyle) only when the fouling player has already scored (`> 0`).
+- **15-Second Shot Timer:** Shared `TURN_TIME_LIMIT_MS = 15_000` constant in `src/net/protocol.ts`. The avatar countdown ring shifts from gold (`15–9s`, `#F2C15A`) to amber (`8–6s`, `#F59E0B`) to pulsing crimson (`5–1s`, `#E11D2A`) with Web Audio ticks (`5–3s` single tick, `2–1s` urgent double-tick, `0s` timeout buzzer). The timer pauses during coin motion, hidden tabs, match end, and offline modals (stays server-authoritative in Online 1v1).
 
-Rebuilt the top navbar and unified shell tokens to match the board's warm birch, walnut, emerald felt, ivory, and brass palette (zero changes to `src/engine/`, `src/renderer/boardCache.ts`, or `src/renderer/drawGame.ts`):
-- **`src/App.tsx`:** Single-row `h-12` flex navbar with `shrink-0 whitespace-nowrap` (zero button overlap at `320px` to ultrawide), miniature inline SVG 8-point compass striker emblem, `STRIKER` + gold `LAB` wordmark, emerald/brass `Classic` or amber `Freestyle` pill, fading brass bottom hairline, and unified glass-free walnut icon+label buttons (**Audio `M`**, **Reset `R`**, **Physics**, **Menu / Leave**) with responsive mobile collapse and `aria-label`/`title` tooltips.
-- **`src/ui/Scoreboard.tsx` & Physics Drawer:** Aligned surfaces, borders, and accents to the cohesive `#1E1712` / `#261D16` walnut, `#C9A45C` brass, `#F2C15A` gold, `#F6EBDA` ivory, `#A8957E` taupe, `#16653E` emerald, and `#C91E20` crimson tokens with zero live `backdrop-filter: blur()`.
+---
 
-## Scoreboard & Wood-Track Dragger Redesign
+## Controls & Shortcuts
 
-Upgraded the in-game HUD and baseline slider to a responsive mobile-first layout without touching `src/engine/`, `src/renderer/boardCache.ts`, or `src/renderer/drawGame.ts`:
-- **`src/ui/Scoreboard.tsx`:** Symmetrical `grid-cols-[1fr_auto_1fr]` header (`max-w-[min(94vw,680px)]`) with inline SVG avatar tiles (amber active glow border), large bold `clamp()` white scores paired with miniature turned coin SVG badges, centered Queen status + mode + RTT ping pill, and zero live `backdrop-filter: blur()`.
-- **`src/ui/StrikerDragger.tsx` (new):** Tactile recessed satin hardwood capsule track (`#C8924C → #E4B671 → #B67B37` with repeating horizontal grain & inner shadow) and an oversized ivory striker knob with a miniature inline SVG 8-point red-and-black compass star emblem. Uses direct Pointer Events, `touch-action: none`, and a `48px` vertical touch hit-area.
-- **`src/App.tsx`:** Converted the game stage to a normal vertical flex flow (`Scoreboard` → optional top `StrikerDragger` → square `main` board → bottom `StrikerDragger`) so the header never overlaps the board. Tracks `--board-size` via `ResizeObserver` (zero React re-renders) so the header sits flush with the wooden frame edges and the dragger scales proportionally (`clamp(220px, calc(var(--board-size) * 0.72), 420px)`). Moved turn/rule messages into the Scoreboard center column.
+- **Position striker:** Drag horizontally along the active baseline or use the wood-track striker dragger.
+- **Aim & shoot:** Pull back directly on the striker and release (pull back into the dead zone to cancel).
+- **Mute / unmute audio:** Click the audio button in the navbar or press `M`.
+- **Reset board:** Click the reset button in the navbar or press `R`.
+- **Physics Tuning:** Open **Physics** in the navbar to adjust board feel with draft state, `Save`, `Default`, and `localStorage` persistence (`strikerlab_physics_v1`). Locked to defaults during Online 1v1 matches for determinism.
 
-## Mobile Performance Optimization
+---
 
-Reduced fill-rate, compositing, and particle overhead on phones/tablets (`pointer: coarse` or `min(innerWidth, innerHeight) < 768`) without touching `src/engine/` physics/rules or coin opacity:
-- **`src/game/GameController.ts`:** Caps DPR (`1.5` mobile / `2.0` desktop), uses `canvas.getContext('2d', { alpha: false })` to bypass DOM alpha-blending, and ignores tiny mobile address-bar resize jitter (`<4 px` width / `<6 px` height) so caches don't rebuild mid-game.
-- **`src/renderer/boardCache.ts` & `src/renderer/drawGame.ts`:** Flattens the volumetric light overlay directly into the static board canvas on mobile (eliminating the per-frame full-board `'screen'` blend pass) and paints an opaque `#1E1918` backdrop fill for `{ alpha: false }`.
-- **`src/renderer/particles.ts`:** Scales mobile budgets down (`40` dust particles vs `128`, `20` tendrils vs `64`, `0` ambient floating motes vs `16`).
-- **`src/App.tsx`:** Removes live `backdrop-blur` over the animating canvas on mobile (retaining it on `sm:+` desktop), adds `will-change-transform`, and sets explicit `touch-action: none` / `-webkit-user-select: none`.
+## How to Run
 
-## Color Grading Upgrade
+### Local Development
+```bash
+npm install
+npm run dev
+```
 
-Unified the palette with warm-key / cool-shadow split-toning baked directly into offscreen caches (zero per-frame `ctx.filter`, 100% solid opaque pieces, zero changes to `src/engine/`):
-- **`src/renderer/boardCache.ts`:** Shifted inner rail crease shadows and the outer frame vignette to cool-neutral espresso/slate (`rgba(18, 18, 24, ...)` / `rgba(24, 22, 26, ...)`) and subtly calmed plywood saturation so emerald felt pockets, crimson Queen, red moons, and center rose carry focal chroma.
-- **`src/renderer/drawGame.ts`:** Graded piece tones for crisp midtone separation (`white` `#EFE0C4`/`#D5B98E`, `black` charcoal-slate `#222428`/`#3A3E44`, `queen` deepened ruby `#C21C22`/`#8E1016`, cool-neutral drop shadows), restrained volumetric overlay opacity to `0.36`, and preserved strict `globalAlpha = 1` / `source-over` isolation.
-- **`src/App.tsx`:** Harmonized the outer studio backdrop to a deep warm-desaturated walnut-charcoal radial gradient (`#332720 → #1E1918 → #101014`).
+### Online Multiplayer (Dev)
+```bash
+# Terminal 1 — Multiplayer server (port 3001)
+npm run server
 
-## Global Illumination Upgrade
-
-Baked subtle indirect bounce-light / color-bleeding approximations across the board cache and sprite atlas while keeping every piece **100% solid and opaque** (zero changes to `src/engine/`):
-- **`src/renderer/boardCache.ts`:** Added warm golden-amber hardwood bounce washes (`#E8C48B`, `alpha 0.08–0.11`) fading `36 px` inward from all 4 rails, birch up-bounce cream highlights along the lower inner rail lips, desaturated cool-green indirect felt tint around pocket rims, and a faint warm-blush lift surrounding the crimson compass rose.
-- **`src/renderer/drawGame.ts`:** Expanded the master **Sprite Atlas** to `5 × 2` (adding `whiteBounce` alongside `queenBounce` and `strikerBounce` for Pass 1 piece-to-board color bleed strictly beneath pieces) and baked a warm birch hemispherical up-bounce rim fill onto the lower edge of all 4 piece sprites (keeping matte charcoal black coins crisply readable).
-
-## Volumetric Light Upgrade
-
-Added warm club-room atmospheric lighting strictly isolated from piece opacity (zero per-frame gradient allocations, zero changes to `src/engine/`):
-- **`src/renderer/boardCache.ts`:** Pre-baked `lightOverlay` (`createVolumetricLightOverlay`) with a soft overhead lamp falloff pool and 3 subtle diagonal light shafts (`#FFF6E0`, `alpha 0.04–0.068`), balanced by a whisper-thin outer frame vignette.
-- **`src/renderer/drawGame.ts`:** Composites `boardCache.lightOverlay` as a final isolated `'screen'` pass (`globalAlpha = 0.42`) inside `ctx.save()` / `ctx.restore()`, immediately resetting `globalAlpha = 1` and `globalCompositeOperation = 'source-over'`.
-- **`src/renderer/particles.ts`:** Boosts boric powder mote brightness inside the central volumetric light cone via distance-squared falloff and adds `16` pre-allocated lazy ambient floating dust motes drifting across the light shafts.
-
-## Subsurface Scattering Upgrade
-
-Baked subtle Canvas 2D **subsurface scattering (SSS)** warmth into the offscreen sprite atlas and board edges while keeping every coin and striker **100% solid and opaque** (zero alpha bleed-through):
-- **`src/renderer/drawGame.ts`:** Expanded the master **Sprite Atlas** to `3 × 3` (adding `queenBounce` and `strikerBounce` contact bounce sprites). Added waxy amber-cream internal scatter to the ivory striker (`#EFE0C4`), a deep ruby-to-scarlet subsurface band (`#E33B34` → `#9B1416`) to the glossy Queen, whisper-subtle golden-honey warmth to white beechwood coins, and zero SSS on matte charcoal black coins for hero contrast. Contact bounce glows render strictly in Pass 1 beneath the pieces, with explicit `globalAlpha = 1` / `source-over` resets before every body blit.
-- **`src/renderer/boardCache.ts`:** Added faint warm sunlit edge scatter along the inner rail lips and chamfered corner gussets facing the overhead key light while keeping emerald felt pockets matte with zero SSS.
-
-## PBR Materials Upgrade
-
-Added baked Canvas 2D Physically Based Rendering material shading (`albedo`, `roughness`, `normal`, `ao`, `clearcoat`, dielectric Fresnel `F0 = 0.04`) with zero external textures and zero per-frame pixel-shader loops:
-- **`src/renderer/boardCache.ts`:** Computes normalized surface normals `(nx, ny, nz)` from heightfields against an overhead key light `L = normalize(-0.42, -0.52, 0.74)` and half-vector `H`. Models birch plywood (`roughness 0.42–0.58`, `clearcoat 0.15`, smoother in the center lane), satin hardwood rails (`roughness 0.30–0.42`, `clearcoat 0.35`), and high-roughness diffuse emerald pocket felt (`roughness 0.95`, `specular 0.02`, strong radial AO).
-- **`src/renderer/drawGame.ts`:** Expanded the shared master **Sprite Atlas** to `4 × 2`, separating rotating piece albedo/grain/emblem layers from unrotated world-space `coinSpec` and `strikerSpec` clearcoat/Fresnel catchlight overlays so overhead specular highlights never flip upside-down with `piece.angle`.
-- **`src/renderer/particles.ts`:** Tuned `powderSprite` and `trailSprite` as high-roughness matte dielectrics (`roughness 1.0`, `specular 0.0`) with soft warm-white diffuse falloff.
-
-## Instancing Pipeline Upgrade
-
-Upgraded the 2D renderer to stamp all repeated visual elements from shared pre-rendered master templates using flat typed-array instance buffers (zero per-frame gradients, `shadowBlur`, or multi-ring path redraws):
-- **`src/renderer/drawGame.ts`:** Packed 6 high-DPI templates (`white`, `black`, `queen`, `striker`, soft `shadow`, pocket `darken`) into a single `3 × 2` offscreen **Sprite Atlas** rebuilt only on significant DPR change. Draws all active pieces via two-pass instanced `drawImage` blits (Pass 1: shadows, Pass 2: bodies + rotating striker).
-- **`src/renderer/particles.ts`:** Replaced object-array particle/trail/tendril pools with flat **Structure-of-Arrays (SoA)** `Float32Array` / `Uint8Array` buffers and 2 shared offscreen soft-disc sprites (`powderSprite`, `trailSprite`) drawn in tight `globalAlpha` + `drawImage` loops with zero GC allocations.
-- **`src/renderer/boardCache.ts`:** Instanced a single master rail wood texture across all 4 mitered rails (alternately flipped for variety) and a single master emerald-green felt pocket texture rotated across all 4 chamfered corner gussets.
-
-## Fractal Branching Upgrade
-
-Added deterministic, depth-bounded recursive branching detail baked into offscreen caches and zero-allocation particle pools (zero external assets, zero `Math.random()` inside board/sprite caches):
-- **`src/renderer/boardCache.ts`:** Implemented `drawFractalBranch()` (max depth `3`, progressive length/width/opacity decay with seeded jitter) and `drawWoodMicroVeins()` for delicate center compass rose botanical-geometric filigree, hairline diagonal flourishes inside all 4 pocket gussets, and faint medullary wood-fiber checks (`alpha 0.03–0.07`) across the birch surface and hardwood rails.
-- **`src/renderer/particles.ts`:** Added a fixed-size `PlumeTendril[]` pool (`MAX_TENDRILS = 64`) that spawns short-lived 2-generation branching boric powder wisps on high-impulse impacts (`speed > 340`) with zero GC allocations per frame.
-- **`src/renderer/drawGame.ts`:** Added miniature recursive ray forks inside the striker's pre-rendered offscreen compass emblem, rotating naturally with `piece.angle` while preserving a crisp 1:1 outer silhouette.
-
-## Noise Displacement Upgrade
-
-Enhanced surface realism, wood grain, ink edges, felt pockets, coins, and boric powder puffs using deterministic domain-warped fBM noise baked into offscreen caches (zero external images, zero per-frame full-board noise):
-- **`src/renderer/boardCache.ts`:** Domain-warped wood fiber height maps (`sampleWarpedWoodHeight`) with central finite-difference micro-bump directional lighting, resting domain-warped boric powder veil over active lanes, sub-pixel displaced ink lines/circles (`traceDisplacedLine` / `traceDisplacedCircle`), and noise-displaced emerald-green woven felt pocket cavities.
-- **`src/renderer/drawGame.ts`:** Noise-displaced wood-grain streaks and concentric lathe grooves (`traceDisplacedGroove`) inside cached coin sprites (`white`, `black`, `queen`) while keeping collision silhouettes 1:1.
-- **`src/renderer/particles.ts`:** Lightweight turbulence/curl phase displacement on pooled boric powder dust particles for organic billowing bursts.
-
-## Procedural Modelling Upgrade
-
-Replaced flat gradients with 100% deterministic, runtime-synthesized procedural textures and parametric geometry baked once onto offscreen canvases (zero external image assets, zero `Math.random()`):
-- **`src/renderer/boardCache.ts`:** Implemented seeded Mulberry32 PRNG + 2D value noise / FBM (`fbm2D`). Synthesizes horizontal birch plywood plank bands with sine-wave fiber distortion and micro-flecks, 4 mitered 45° blonde hardwood rail textures aligned to each rail's direction, parametric corner gussets, emerald-green felt pockets with radial ambient occlusion and procedural fiber speckle texture, parametric baselines/arrows/gap circles, and a single 8-step rotational symmetry loop for the center compass rose.
-- **`src/renderer/drawGame.ts`:** Pre-renders high-DPI lathe-turned coin sprites (`white`, `black`, `queen`) using concentric radial-gradient groove profiles, top-left directional specular highlights, and bottom-right ambient occlusion rims, plus the ivory striker with a miniature 8-point compass star rotating with `piece.angle` and directional drop shadows offset from the overhead light vector.
-
-## Visual Theme Update
-
-Redesigned the static board artwork and piece sprites with zero changes to `src/engine/` physics/rules:
-- **`src/engine/constants.ts`:** Increased `BASELINE_END_MARGIN` to `158` (`STRIKER_MIN_X` / `STRIKER_MAX_X` derived cleanly) so horizontal and vertical end-circles sit `57.28 mm` center-to-center (`25.48 mm` clear wood gap) with zero overlap at all four corners.
-- **`src/renderer/boardCache.ts`:** Blonde hardwood frame (`#DEC49E`–`#C8A87B`) with 45° mitered corners and rail-aligned grain, chamfered light-wood corner gussets, horizontal-grain birch playing surface (`#EAD4AE`–`#DFC394`), deep forest green felt corner pockets (`#0D5E32`–`#073A1E`), double-line baselines with pale-wood gap red moons (`#C91E20`), pocket-facing diagonal arrows with open baseline circles centered at the `(137.75, 137.75)` corner wood gap and ~270° dual-arrowhead arcs, and layered 8-point crimson/cream/black center compass rose.
-- **`src/renderer/drawGame.ts`:** Pre-rendered offscreen piece sprites at high DPR for turned beech white coins (`#EAD6B6`), matte charcoal black coins (`#232325`), glossy crimson queen (`#C91E20`), and ivory striker (`#EFE0C4`) with a rotating red-and-black compass star emblem.
-- **`src/game/GameController.ts` & `src/App.tsx`:** Added `setStrikerPositionForPlayer(player, t)` and play-type-aware striker draggers — both top & bottom sliders in **Local 2P** (inactive dimmed), bottom only in **vs AI**, and local seat's baseline only in **Online 1v1**.
-
-## Phase 5 Completed
-
-Hardened the client and multiplayer server for smooth production play and deployment (**static frontend + Render Socket.IO server**), without changing physics math or rules.
-
-### Environment Variables
-| Scope | Variable | Description |
-| --- | --- | --- |
-| Client (`.env.example`) | `VITE_SERVER_URL` | Deployed Socket.IO server URL (blank in dev to use Vite `/socket.io` proxy) |
-| Server (`server/.env.example`) | `PORT` | HTTP / WebSocket listen port (default `3001`, injected by Render) |
-| Server (`server/.env.example`) | `CLIENT_ORIGIN` | Comma-separated CORS origin allowlist (defaults to localhost dev origins when unset) |
+# Terminal 2 — Vite dev server (proxies /socket.io to localhost:3001)
+npm run dev
+```
 
 ### Local Production Preview
 ```bash
@@ -127,132 +62,149 @@ npm run start:server
 npm run preview
 ```
 
+### Environment Variables
+| Scope | Variable | Description |
+| --- | --- | --- |
+| Client (`.env.example`) | `VITE_SERVER_URL` | Deployed Socket.IO server URL (blank in dev to use Vite `/socket.io` proxy) |
+| Server (`server/.env.example`) | `PORT` | HTTP / WebSocket listen port (default `3001`, injected by Render) |
+| Server (`server/.env.example`) | `CLIENT_ORIGIN` | Comma-separated CORS origin allowlist (defaults to localhost dev origins when unset) |
+
 ### Deployment (Render + Static Frontend)
-1. **Backend (Render):** Push repo and create a Blueprint from `render.yaml`. Set `CLIENT_ORIGIN` to your deployed frontend URL (e.g., `https://your-app.vercel.app`). Health check uses `/health`.
-2. **Frontend (Vercel / Netlify / Cloudflare Pages):** Build command `npm run build`, output directory `dist`. Set `VITE_SERVER_URL` to your Render service URL.
-
-### Phase 5 Files Added / Updated
-- `.env.example` (new) — documents `VITE_SERVER_URL`
-- `server/.env.example` (new) — documents `PORT` and `CLIENT_ORIGIN`
-- `render.yaml` (new) — Render Blueprint for the Socket.IO server with `/health` check
-- `index.html` (updated) — title, mobile `viewport-fit=cover`, `theme-color`, meta description, inline SVG favicon
-- `package.json` (updated) — added `build:server` and `start:server` scripts
-- `server/tsconfig.json` (updated) — enabled production emit to `server/dist`
-- `server/index.ts` (updated) — strict `CLIENT_ORIGIN` CORS allowlist, enriched `/health` JSON, graceful `SIGINT`/`SIGTERM` shutdown
-- `src/net/socketClient.ts` (updated) — `VITE_SERVER_URL` production URL handling, `vite/client` type reference, exponential reconnect backoff
-- `src/game/GameController.ts` (updated) — `visibilitychange` pause safety, destroyed guard for `ResizeObserver` & RAF loop
-- `src/ui/ErrorBoundary.tsx` (new) — lightweight React error boundary with reload recovery (ready to wrap `<App />`)
-
-## Phase 4 Completed
-
-Added real-time **online 1v1 multiplayer** (for both `carrom` and `freestyle`) using **shot-vector synchronization**, throttled aim previews (~14 Hz), deterministic post-turn FNV-1a checksum checks, real RTT ping badges, 30 s reconnection tokens, and mutual rematch.
-
-### How to Run Online Multiplayer
-```bash
-# Terminal 1 — Multiplayer server (port 3001)
-npm run server
-
-# Terminal 2 — Vite dev server (proxies /socket.io to localhost:3001)
-npm run dev
-```
+1. **Backend (Render):** Push the repo and create a Blueprint from `render.yaml`. Set `CLIENT_ORIGIN` to the deployed frontend URL (for example, `https://your-app.vercel.app`). Health check uses `/health`.
+2. **Frontend (Vercel / Netlify / Cloudflare Pages):** Build command `npm run build`, output directory `dist`. Set `VITE_SERVER_URL` to the Render service URL.
 
 ### Online Room Flow
-1. Host opens **Online 1v1**, picks `Carrom` or `Freestyle`, and clicks **Create Room** to get a 6-character code.
-2. Guest opens **Online 1v1**, enters the room code, and clicks **Join**.
-3. Active player aims locally at 0 ms latency; on release, one compact `{ roomCode, turnId, strikerX, angle, power }` payload is validated by the server and broadcast with `executeAt` for synchronized local physics playback.
+1. Host selects **Online 1v1**, picks a mode (`Carrom`, `Disc Pool`, or `Freestyle`) and preferred color (where applicable), and clicks **Create Room** to receive a 6-character code.
+2. Guest selects **Online 1v1**, enters the room code, and clicks **Join**.
+3. The active player aims locally at 0 ms latency; on release, one compact `{ roomCode, turnId, strikerX, angle, power }` payload is validated by the server and broadcast with `executeAt` for synchronized local physics playback.
 4. Brief disconnects keep the player's seat reserved for `30s` using a `sessionStorage` `playerToken`.
 
-### Phase 4 Files Added / Updated
-- `package.json` (updated) — added `socket.io-client`, `express`, `socket.io`, `cors`, `@types/express`, `@types/cors`, `@types/node`, `tsx`, and `server` / `server:typecheck` scripts
-- `vite.config.ts` (updated) — added `/socket.io` WebSocket dev proxy to `http://localhost:3001`
-- `src/net/protocol.ts` (new) — shared event constants, payload types, and `computeWorldChecksum()`
-- `src/net/socketClient.ts` (new) — typed Socket.IO client wrapper, RTT ping loop, throttled aim previews, and `sessionStorage` reconnect tokens
-- `server/tsconfig.json` (new) — strict TypeScript config covering `server/`, `../src/engine/`, and `../src/net/protocol.ts`
-- `server/types.ts` (new) — typed Socket.IO event contracts
-- `server/roomManager.ts` (new) — 6-char room codes, seat management, shot validation, checksum comparison, mutual rematch, and 30 s disconnect grace timers
-- `server/index.ts` (new) — Express + HTTP + Socket.IO server with `/health` endpoint
-- `src/game/GameController.ts` (updated) — online match lifecycle, throttled aim preview sync, remote shot playback, turn checksum verification, reconnect & forfeit handling
-- `src/ui/StartMenu.tsx` (updated) — added **Online 1v1** tab with **Create Room**, **Copy** code, and **Join** flow
-- `src/ui/Scoreboard.tsx` (updated) — added live RTT ping badge and opponent disconnect countdown banner
-- `src/ui/MatchEndModal.tsx` (updated) — added mutual rematch confirmation state for online matches
-- `src/App.tsx` (updated) — wired online lobby, room code badge, and turn lock indicators
+---
 
-## Phase 3 Completed
+## Project Architecture
 
-Added the pure TypeScript rules engine for strictly two modes (`carrom` Classic and `freestyle` Points), Local 2-Player pass-and-play, a mode-aware ghost-ball raycast AI (`easy` / `medium` / `hard`), animated AI turns, center coin respawning, and frosted-glass HUD overlays.
+- `src/engine/` — Pure TypeScript simulation, rules, and AI (no DOM, React, or Canvas imports):
+  - `constants.ts` — ICF `740 × 740` mm geometry, `BASELINE_END_MARGIN = 158`, radii, masses, timestep settings, and default physics parameters
+  - `types.ts` — `GameMode`, `PlayType`, `AiDifficulty`, `PlayerIndex`, `CoinColor`, `MatchConfig`, `Piece`, `PhysicsParams`, `ShotEvent`, `WorldState`
+  - `vector.ts` — allocation-free vector math
+  - `pockets.ts` — 4 corner pockets, mouth check, and speed-sensitive lip-out capture detection
+  - `physics.ts` — deterministic fixed-timestep solver with sub-stepping, pairwise collisions with tangential friction/spin, rail bounce, Coulomb + viscous deceleration, and initial racks
+  - `ai.ts` — mode-aware ghost-ball raycast AI with line-of-sight clearance and difficulty jitter
+  - `rules/` — `types.ts`, `classicCarrom.ts`, `discPool.ts`, `freestyle.ts`, and `resolver.ts` (`getRuleEngine(mode)`)
+- `src/audio/soundEngine.ts` — Procedural Web Audio API foley synthesizer (no external assets)
+- `src/input/controls.ts` — Unified mouse/touch Pointer Events input handler with pointer capture and keyboard shortcuts
+- `src/net/` — Shared network `protocol.ts` (`TURN_TIME_LIMIT_MS`, `computeWorldChecksum()`) and typed `socketClient.ts`
+- `src/renderer/` — DPR-aware offscreen-cached board (`boardCache.ts`), instanced sprite atlas renderer (`drawGame.ts`), and SoA pooled particle system (`particles.ts`)
+- `src/game/GameController.ts` — Owns `requestAnimationFrame`, fixed-timestep accumulator, `ResizeObserver`, turn state machine, shot timer, AI animation, online sync, and throttled HUD snapshots
+- `src/ui/` — Thin React HUD and modals: `StartMenu.tsx`, `Scoreboard.tsx`, `StrikerDragger.tsx`, `PhysicsModal.tsx`, `MatchEndModal.tsx`, `ErrorBoundary.tsx`
+- `src/App.tsx` — Shell layout, navbar, vertical flex game stage, and top-level modal overlays
+- `server/` — Express + Socket.IO server: `index.ts`, `roomManager.ts`, `types.ts`, `tsconfig.json`
 
-### Supported Modes & AI Difficulties
-- **`carrom` (Classic):** Player 1 (White, 9 coins) vs Player 2 / AI (Black, 9 coins), Queen + cover bonus, striker foul & due coin return.
-- **`freestyle` (Points):** Any coin scores (`White = 20`, `Black = 10`, `Queen = 50` with cover), `-10` pt striker foul, first to `120` pts or highest score on clear.
-- **Play Types:** `vs-ai` (`easy`, `medium`, `hard`) and `local-2p`.
+---
 
-### Phase 3 Files Added / Updated
-- `src/engine/types.ts` (updated) — added `PlayType`, `AiDifficulty`, `PlayerIndex`, `MatchConfig`
-- `src/engine/rules/types.ts` (new) — `RuleEngine`, `RuleState`, `TurnOutcome`, `RuleEvent`, `QueenStatus`, `RespawnRequest`
-- `src/engine/rules/classicCarrom.ts` (new) — Classic White/Black rules with Queen + cover and due/foul handling
-- `src/engine/rules/freestyle.ts` (new) — Freestyle points rules with Queen + cover and target score (`120`)
-- `src/engine/rules/resolver.ts` (new) — `getRuleEngine(mode)` factory
-- `src/engine/ai.ts` (new) — pure mode-aware ghost-ball raycast AI with line-of-sight clearance & difficulty jitter
-- `src/game/GameController.ts` (updated) — turn state machine (`menu` / `playing` / `ended`), top/bottom baseline switching, center spiral coin respawning, and 3-stage AI slide/aim/fire animation
-- `src/ui/StartMenu.tsx` (new) — mode toggle (`Carrom` | `Freestyle`), `vs AI` | `Local 2P`, and difficulty selector
-- `src/ui/Scoreboard.tsx` (new) — floating HUD with turn highlight, pips/score, Queen status badge, due badges, and rule event toasts
-- `src/ui/MatchEndModal.tsx` (new) — winner summary with **Rematch** and **Main Menu** actions
-- `src/App.tsx` (updated) — wires `StartMenu`, `Scoreboard`, and `MatchEndModal` cleanly over the canvas
+## Development Phases (Chronological)
 
-## Phase 2 Completed
+### Phase 1 — Core Physics Engine & Canvas Shell
+- Built the decoupled `740 × 740` deterministic 2D physics engine inside `src/engine/` (`constants.ts`, `types.ts`, `vector.ts`, `pockets.ts`, `physics.ts`).
+- Added offscreen-cached board rendering (`src/renderer/boardCache.ts`), dynamic piece rendering (`src/renderer/drawGame.ts`), `GameController.ts`, and thin React HUD shell (`src/App.tsx`).
 
-Added zero-latency procedural Web Audio foley, pooled boric powder & glide trail effects, damped micro screen shake, darkening pocket drop animations, and unified desktop + mobile touch Pointer Events controls — without modifying `src/engine/`.
+### Phase 2 — Audio, Particles & Touch Controls
+- Added `src/audio/soundEngine.ts` (zero-latency Web Audio API synthesis, per-category throttling, master compressor).
+- Added `src/renderer/particles.ts` (fixed-size pools for boric powder puffs, glide trails, pocket drops, and damped micro screen shake).
+- Added `src/input/controls.ts` (unified desktop + mobile Pointer Events, touch hit targets, dead-zone cancel, `R` reset, `M` mute).
+- Updated `GameController.ts`, `drawGame.ts`, and `App.tsx` with touch-safe viewport framing (`h-dvh`, `overscroll-none`, safe-area padding).
 
-### Phase 2 Files Added / Updated
-- `src/audio/soundEngine.ts` (new) — Web Audio API synthesizer with velocity-scaled coin clacks, hollow rosewood rail thuds, two-stage pocket drops, flick release, per-category throttling, and master compressor
-- `src/renderer/particles.ts` (new) — fixed-size object pools for boric powder puffs (`128`), glide trails (`160`), pocket drop animations (`24`), and damped micro screen shake
-- `src/input/controls.ts` (new) — unified mouse/touch Pointer Events controller with larger touch hit targets, pointer capture, dead-zone cancel, `R` reset, and `M` mute toggle
-- `src/renderer/drawGame.ts` (updated) — renders glide trails, pocket darkening falls, boric powder bursts, and board shake transform
-- `src/game/GameController.ts` (updated) — consumes `world.eventBuffer` to trigger audio/particles/shake and exposes `toggleMute()` / `isMuted()`
-- `src/App.tsx` (updated) — adds **Sound (M)** / **Muted (M)** toggle, `Phase 2` badge, and touch-safe viewport framing (`h-dvh`, `overscroll-none`, safe-area padding)
+### Phase 3 — Rules Engine, Local 2P & Smart AI
+- Added `src/engine/rules/` (`types.ts`, `classicCarrom.ts`, `freestyle.ts`, `resolver.ts`) and `src/engine/ai.ts`.
+- Added turn state machine, baseline switching, center spiral coin respawning, and 3-stage AI slide/aim/fire animation in `GameController.ts`.
+- Added floating UI overlays: `src/ui/StartMenu.tsx`, `src/ui/Scoreboard.tsx`, and `src/ui/MatchEndModal.tsx`.
 
-## Phase 1 Completed
+### Phase 4 — Online 1v1 Multiplayer
+- Added `socket.io-client` on the client and `express`, `socket.io`, `cors`, `tsx` on the server with `/socket.io` Vite dev proxy (`vite.config.ts`).
+- Added `src/net/protocol.ts`, `src/net/socketClient.ts`, `server/index.ts`, `server/roomManager.ts`, `server/types.ts`, and `server/tsconfig.json`.
+- Implemented shot-vector synchronization, ~14 Hz aim previews, FNV-1a checksum verification, RTT ping badges, 30 s reconnect tokens, and mutual rematch.
 
-Built the decoupled, deterministic 2D Carrom physics engine, offscreen-cached board renderer, `GameController`, and thin React HUD shell with a live Physics Tuner panel. Mode types (`carrom` | `freestyle`) are wired from day one with zero React/DOM/Canvas dependencies inside `src/engine/`.
+### Phase 5 — Production Readiness & Deployment
+- Added `.env.example`, `server/.env.example`, `render.yaml`, and `src/ui/ErrorBoundary.tsx`.
+- Added `build:server` and `start:server` scripts in `package.json`, production emit config in `server/tsconfig.json`, strict `CLIENT_ORIGIN` CORS allowlist, enriched `/health` JSON, and graceful `SIGINT`/`SIGTERM` shutdown in `server/index.ts`.
+- Updated `index.html`, `src/net/socketClient.ts` (`VITE_SERVER_URL` and exponential backoff), and `GameController.ts` (`visibilitychange` pause safety and destroyed guards).
 
-### Files Added
-- Project scaffold: `package.json`, `index.html`, `tsconfig.json`, `vite.config.ts` (`@tailwindcss/vite`), `src/main.tsx`, `src/index.css` (`@import "tailwindcss";`)
-- Engine (`src/engine/` — pure TypeScript only):
-  - `src/engine/constants.ts` — ICF `740 × 740` mm board geometry, piece radii/masses, fixed timestep settings, and default physics parameters
-  - `src/engine/types.ts` — `GameMode`, `PieceKind`, `Piece`, `PhysicsParams`, `ShotEvent`, `WorldState`
-  - `src/engine/vector.ts` — allocation-free vector helpers
-  - `src/engine/pockets.ts` — 4 corner pockets, pocket mouth check, and speed-sensitive lip-out capture detection
-  - `src/engine/physics.ts` — deterministic fixed-timestep solver with sub-stepping, pairwise circle collisions with tangential friction/spin, rail bounce, Coulomb + viscous deceleration, and initial 19-coin hexagonal rack
-- Renderer (`src/renderer/`):
-  - `src/renderer/boardCache.ts` — DPR-aware offscreen canvas cache of the wooden rosewood frame, birch playing surface, rosette, diagonal arrows, baselines, and recessed pockets
-  - `src/renderer/drawGame.ts` — dynamic rendering of turned coins, pearl striker, ready halo, and slingshot aim guide
-- Controller (`src/game/`):
-  - `src/game/GameController.ts` — owns `requestAnimationFrame`, fixed-timestep accumulator, `ResizeObserver`, pointer aiming/baseline dragging, automatic striker re-seating, and throttled HUD updates
-- UI:
-  - `src/App.tsx` — thin HUD shell (mode selector, live counters, reset button, baseline slider, toggleable Physics Tuner panel)
+---
 
-### How to Run
-```bash
-npm install
-npm run dev
-```
+## Visual & Rendering Pipeline Upgrades
 
-### Verification
-- `npx tsc --noEmit` — passed (exit code 0)
-- `npx tsc -p server/tsconfig.json` — passed (exit code 0, emitted `server/dist`)
-- `npm run build` — passed (exit code 0)
+All rendering improvements preserve 1:1 physics silhouettes and keep zero changes to `src/engine/` collision math.
 
-### Controls
-- **Position striker:** Drag horizontally along the bottom baseline (touch-friendly band), or use the bottom **Striker** slider
-- **Aim & shoot:** Pull back directly on the striker and release (pull back into the dead zone to cancel)
-- **Mute / unmute audio:** Click **Sound (M)** / **Muted (M)** or press `M`
-- **Reset board:** Click **Reset (R)** or press `R`
-- **Tune physics:** Toggle **Physics Tuner** in the top bar
+1. **Visual Theme & Baseline Geometry:**
+   - Increased `BASELINE_END_MARGIN` to `158` (`STRIKER_MIN_X = 158`, `STRIKER_MAX_X = 582`) so horizontal and vertical end-circles sit `57.28 mm` center-to-center (`25.48 mm` clear wood gap) with zero overlap at all four corners.
+   - Blonde hardwood frame (`#DEC49E`–`#C8A87B`) with 45° mitered corners, chamfered gussets, horizontal-grain birch surface (`#EAD4AE`–`#DFC394`), deep forest green felt corner pockets (`#0D5E32`–`#073A1E`), double-line baselines with pale-wood gap red moons (`#C91E20`), pocket-facing diagonal arrows with open circles at `(137.75, 137.75)` and ~270° dual-arrowhead arcs, and an 8-point center compass rose.
+   - Added `setStrikerPositionForPlayer(player, t)` and play-type-aware draggers (top & bottom in Local 2P, bottom only in vs AI, local seat only in Online 1v1).
+2. **Procedural Modelling:**
+   - Implemented seeded Mulberry32 PRNG and 2D value noise / fBM (`fbm2D`) with zero external textures and zero `Math.random()` inside caches.
+   - Synthesizes plank bands, rail-aligned wood grain, corner gussets, felt speckle texture, parametric markings, and lathe-turned coin/striker sprites.
+3. **Noise Displacement:**
+   - Domain-warped wood fiber height maps with central finite-difference micro-bump lighting, resting boric powder veil, sub-pixel displaced ink lines/circles, noise-displaced felt cavities, organic coin lathe grooves, and turbulent powder puff drift.
+4. **Fractal Branching:**
+   - Deterministic depth-bounded recursive branching (`drawFractalBranch`, max depth `3`) and `drawWoodMicroVeins()` for center rose filigree, corner gusset scrollwork, faint medullary wood checks (`alpha 0.03–0.07`), and miniature striker emblem ray forks.
+   - Added pooled 2-generation branching powder plume tendrils (`MAX_TENDRILS = 64`) on high-impulse hits (`speed > 340`).
+5. **Instancing Pipeline:**
+   - Single offscreen **Sprite Atlas** rebuilt only on significant DPR change; draws all pieces via two-pass instanced `drawImage` blits (Pass 1: shadows & contact bounce; Pass 2: opaque bodies & rotating striker).
+   - Converted particle/trail/tendril pools to flat Structure-of-Arrays (`Float32Array` / `Uint8Array`) buffers with shared `powderSprite` and `trailSprite` templates.
+   - Instanced one master rail texture across all 4 mitered rails and one master emerald felt texture across all 4 corner pockets.
+6. **PBR Materials:**
+   - Baked `albedo`, `roughness`, `normal`, `ao`, `clearcoat`, and dielectric Fresnel (`F0 = 0.04`) against overhead key light `L = normalize(-0.42, -0.52, 0.74)`.
+   - Birch plywood (`roughness 0.42–0.58`, `clearcoat 0.15`), satin hardwood rails (`roughness 0.30–0.42`, `clearcoat 0.35`), matte pocket felt (`roughness 0.95`, `specular 0.02`), and unrotated world-space `coinSpec`/`strikerSpec` catchlight overlays.
+7. **Opaque Piece State Isolation Fix:**
+   - Wrapped every render pass and specular overlay in `ctx.save()` / `ctx.restore()` with explicit `globalAlpha = 1` and `globalCompositeOperation = 'source-over'` resets before every coin and striker blit to prevent `globalAlpha` leaks.
+   - Kept 100% solid opaque turned-wood coins (`white`, `black`, `queen`) and ivory striker with zero board markings bleeding through.
+8. **Subsurface Scattering (SSS):**
+   - Baked warm internal scatter gradients directly into the opaque sprite atlas: waxy amber-cream glow on the ivory striker, deep ruby-to-scarlet rim band (`#E33B34` → `#9B1416`) on the Queen, subtle golden-honey warmth on white beechwood coins, and zero SSS on charcoal black coins for contrast.
+   - Added subtle sunlit edge scatter on inner rail lips and chamfered gussets.
+9. **Volumetric Light:**
+   - Pre-baked `lightOverlay` (`createVolumetricLightOverlay`) with an overhead lamp pool, 3 subtle diagonal light shafts (`#FFF6E0`, `alpha 0.04–0.068`), and an outer frame vignette, composited as an isolated `'screen'` pass (`globalAlpha = 0.36`).
+   - Added brightness boost for powder motes inside the central light cone and `16` pre-allocated ambient floating dust motes (desktop only).
+10. **Global Illumination:**
+    - Baked golden-amber rail bounce washes (`#E8C48B`, `alpha 0.08–0.11`), birch up-bounce cream highlights along lower inner rail lips, cool-green indirect felt tint around pocket rims, and a faint warm blush around the center rose.
+    - Expanded the master Sprite Atlas to `5 × 2` (`whiteBounce`, `queenBounce`, `strikerBounce`) for Pass 1 piece-to-board color bleed strictly beneath pieces.
+11. **Color Grading:**
+    - Applied warm-key / cool-shadow split-toning baked into caches: cool-neutral espresso/slate crevices and shadows, calm plywood saturation, crisp piece separation (`white` `#EFE0C4`/`#D5B98E`, `black` `#222428`/`#3A3E44`, `queen` `#C21C22`/`#8E1016`), and a harmonized outer studio radial gradient (`#332720 → #1E1918 → #101014`).
+12. **Mobile Performance Optimization:**
+    - Detected coarse-pointer / narrow screens to cap DPR (`1.5` mobile / `2.0` desktop), use `{ alpha: false }` on the main canvas context with an opaque `#1E1918` fill, and ignore tiny address-bar resize jitter (`<4 px` width / `<6 px` height).
+    - Flattened the volumetric light overlay directly into the static board cache on mobile, scaled particle budgets (`40` dust / `20` tendrils / `0` ambient motes vs `128` / `64` / `16`), removed live `backdrop-blur` filters, and added `touch-action: none` / `-webkit-user-select: none`.
 
-### Default Physics Parameters
+---
+
+## Gameplay, Audio & UI Updates
+
+- **Scoreboard & Wood-Track Striker Dragger (`src/ui/Scoreboard.tsx`, `src/ui/StrikerDragger.tsx`, `src/App.tsx`):**
+  - Symmetrical `grid-cols-[1fr_auto_1fr]` header locked to `--board-size` via `ResizeObserver` in a normal vertical flex flow (`Scoreboard` → optional top `StrikerDragger` → square board → bottom `StrikerDragger`) so the header never overlaps the board.
+  - Replaced plain range inputs with a tactile recessed satin hardwood capsule track and oversized ivory striker knob driven directly by Pointer Events (`48px` vertical touch target).
+- **Luxury Clubroom Navbar & Shell (`src/App.tsx`):**
+  - Single-row `h-12` walnut/brass/ivory/emerald navbar with `shrink-0 whitespace-nowrap` (zero overlap from `320px` to ultrawide), miniature 8-point compass striker emblem, `STRIKERLAB` wordmark, mode pill, and responsive icon+label controls (`Audio`, `Reset`, `Physics`, `Menu / Leave`).
+- **15-Second Shot Timer & Physics Tuning Modal (`src/net/protocol.ts`, `src/ui/PhysicsModal.tsx`):**
+  - Unified `TURN_TIME_LIMIT_MS = 15_000` across client and server with calibrated countdown ring colors (`15–9s` gold, `8–6s` amber, `5–1s` crimson pulse + Web Audio ticks).
+  - Centered glass-free walnut `PhysicsModal` with draft state, tactile sliders, clamped `localStorage` persistence (`strikerlab_physics_v1`), Online 1v1 lock, pinned `Default` / `Save` buttons, and custom slim `.club-scroll` scrollbar.
+- **Top-Level Modal Overlays (`src/ui/StartMenu.tsx`, `src/ui/PhysicsModal.tsx`, `src/ui/MatchEndModal.tsx`):**
+  - Hoisted all modals outside the `overflow-hidden` board container as top-level `fixed inset-0 z-50 bg-[#0D0A08]/80` overlays with zero `backdrop-blur-*`.
+  - Revamped `StartMenu` with the 8-point compass emblem, `STRIKERLAB` wordmark, emerald/brass active cards, and emerald felt `Start Match` button.
+- **Material-Distinct Web Audio & Color Choice (`src/audio/soundEngine.ts`, `src/engine/types.ts`, `server/`):**
+  - Pair-specific collision synthesis (`>= 25 ms` per-pair cooldowns, `±4%` pitch jitter): `white–white` (`1850/2900 Hz`), `black–black` (`1250/2100 Hz`), `black–white` (`1500/2550 Hz`), `striker–white` (`1900/2420 Hz`), `striker–black` (`1320/2250 Hz`), `queen` lacquer sheen (`+120 Hz`), and distinct `striker–rail` / `coin–rail` thuds.
+  - Added `playPocketThud()`, `playScoreChime()`, `playQueenPocketChime()`, `playQueenCoveredChord()`, `playFoulSound()`, `playClockTick()`, and `playTimeoutBuzzer()`.
+  - Added `CoinColor` / `preferredColor` (`player0Color`) synced across client, server, AI, and UI.
+- **Disc Pool Mode (`src/engine/rules/discPool.ts`, `resolver.ts`, `ai.ts`, `server/roomManager.ts`, `src/ui/`):**
+  - Added `'disc-pool'` as a third mode with 18 coins (9 White + 9 Black, no Queen, `queenStatus: 'none'`), color-specific AI targeting, online 1v1 validation, and 3 balanced mode cards in `StartMenu.tsx`.
+- **0-Score Foul Rule & Scoreboard Header Cleanup (`src/engine/rules/`, `src/ui/Scoreboard.tsx`):**
+  - Removed due/debt queueing on 0-score scratches across all 3 modes (score stays `0`, emits `"Foul — turn passed"`).
+  - Removed the center `Board` Queen pill and due/debt badges; center slot prominently displays `CLASSIC`, `DISC POOL`, or `FREESTYLE` plus turn/rule notice, and the crimson Queen badge appears strictly beside the player who claimed/covered it.
+
+---
+
+## Default Physics Parameters
+
 | Parameter | Default |
 | --- | --- |
 | Logical board size | `740 × 740` (`1 unit = 1 mm`) |
+| `BASELINE_END_MARGIN` | `158` (`STRIKER_MIN_X = 158`, `STRIKER_MAX_X = 582`) |
 | Coin / Striker / Pocket radius | `15.9` / `20.65` / `22.25` |
 | Coin / Queen / Striker mass | `1.0` / `1.0` / `2.88` |
 | Fixed timestep / substeps | `1/120 s` / `8` |
@@ -266,3 +218,11 @@ npm run dev
 | `maxLaunchSpeed` | `1550` u/s |
 | `sleepSpeed` | `3.5` u/s |
 | `pocketRimMaxSpeed` | `1200` u/s |
+
+---
+
+## Verification
+
+- `npx tsc --noEmit` — passed (exit code `0`)
+- `npx tsc -p server/tsconfig.json` — passed (exit code `0`, emitted `server/dist`)
+- `npm run build` — passed (exit code `0`)

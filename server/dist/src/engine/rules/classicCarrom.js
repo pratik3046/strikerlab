@@ -88,32 +88,21 @@ export const classicCarromRules = {
                     player: active,
                 });
             }
-            // Return 1 own coin as due penalty if player has any pocketed, otherwise queue it
+            // Return 1 own coin only if the player has already scored (> 0). Never queue debt at 0.
             if (state.pocketedByPlayer[active] > 0) {
                 state.pocketedByPlayer[active] -= 1;
                 respawns.push({ kind: myColor });
                 events.push({
                     kind: 'due',
-                    message: `Due coin returned for ${playerLabel(state, active)}`,
+                    message: 'Foul — 1 coin returned',
                     player: active,
                 });
             }
             else {
-                state.dueCoins[active] += 1;
+                events[events.length - 1].message = 'Foul — turn passed';
             }
         }
         else {
-            // Pay off any queued due coins when pocketing own coin
-            while (state.dueCoins[active] > 0 && myPocketedNow > 0 && state.pocketedByPlayer[active] > 0) {
-                state.dueCoins[active] -= 1;
-                state.pocketedByPlayer[active] -= 1;
-                respawns.push({ kind: myColor });
-                events.push({
-                    kind: 'due',
-                    message: `Due coin cleared for ${playerLabel(state, active)}`,
-                    player: active,
-                });
-            }
             // Queen cover check
             if (state.queenStatus === pendingQueenKey) {
                 if (myPocketedNow > 0) {

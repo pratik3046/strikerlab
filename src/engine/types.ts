@@ -1,4 +1,4 @@
-export type GameMode = 'carrom' | 'freestyle';
+export type GameMode = 'carrom' | 'freestyle' | 'disc-pool';
 
 export type PlayType = 'vs-ai' | 'local-2p';
 

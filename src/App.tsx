@@ -237,10 +237,16 @@ export default function App() {
             className={`hidden shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wider uppercase sm:inline-flex ${
               hud.config.mode === 'carrom'
                 ? 'border-[#C9A45C]/40 bg-[#134E32]/85 text-[#EFE6CE]'
-                : 'border-[#E2B86B]/45 bg-[#5C3A16]/75 text-[#F6DFA8]'
+                : hud.config.mode === 'disc-pool'
+                  ? 'border-[#C9A45C]/45 bg-[#12453A]/85 text-[#D8F3E5]'
+                  : 'border-[#E2B86B]/45 bg-[#5C3A16]/75 text-[#F6DFA8]'
             }`}
           >
-            {hud.config.mode === 'carrom' ? 'Classic' : 'Freestyle'}
+            {hud.config.mode === 'carrom'
+              ? 'Classic'
+              : hud.config.mode === 'disc-pool'
+                ? 'Disc Pool'
+                : 'Freestyle'}
           </span>
 
           {hud.online.active && hud.online.roomCode && (

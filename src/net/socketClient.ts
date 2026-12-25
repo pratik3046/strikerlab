@@ -260,7 +260,7 @@ export class SocketClient {
       if (
         typeof parsed.roomCode === 'string' &&
         typeof parsed.playerToken === 'string' &&
-        (parsed.mode === 'carrom' || parsed.mode === 'freestyle')
+        (parsed.mode === 'carrom' || parsed.mode === 'freestyle' || parsed.mode === 'disc-pool')
       ) {
         return {
           roomCode: parsed.roomCode,

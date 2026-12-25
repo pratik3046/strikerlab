@@ -559,7 +559,7 @@ export class GameController {
       this.phase = 'playing';
       const myColor = yourSeat === 0 ? state.player0Color : state.player0Color === 'white' ? 'black' : 'white';
       const roleLabel =
-        state.mode === 'carrom'
+        state.mode !== 'freestyle'
           ? `You are ${myColor === 'white' ? 'White' : 'Black'}`
           : `You are Player ${yourSeat + 1}`;
       this.pushToast(`Match started · ${roleLabel}`);
@@ -731,6 +731,11 @@ export class GameController {
     this.aim.placementValid = isStrikerPlacementClear(this.world, safeX, baselineY);
   }
 
+  private getEffectiveParams(): PhysicsParams {
+    // Always enforce factory defaults in Online 1v1 so both peers simulate identically
+    return this.online.active ? (DEFAULT_PHYSICS_PARAMS as PhysicsParams) : this.params;
+  }
+
   private handleLocalRelease(nx: number, ny: number, dragRatio: number): void {
     if (this.online.active && this.online.roomCode) {
       const striker = getStriker(this.world);
@@ -751,7 +756,7 @@ export class GameController {
   private executeShot(nx: number, ny: number, dragRatio: number): void {
     const striker = getStriker(this.world);
     const power = Math.pow(dragRatio, 1.15);
-    const speed = power * this.params.maxLaunchSpeed;
+    const speed = power * this.getEffectiveParams().maxLaunchSpeed;
     this.turnPocketedKinds = [];
     this.strikerPocketedThisTurn = false;
     this.awaitingTurnResolve = true;
@@ -960,7 +965,7 @@ export class GameController {
       this.phase !== 'playing' ||
       !this.world.allSleeping ||
       this.awaitingTurnResolve ||
-      this.timerPaused
+      (this.timerPaused && !this.online.active)
     ) {
       return;
     }
@@ -1238,8 +1243,9 @@ export class GameController {
 
       if (!this.world.allSleeping) {
         this.accumulator += rawDt;
+        const activeParams = this.getEffectiveParams();
         while (this.accumulator >= FIXED_DT) {
-          stepPhysics(this.world, FIXED_DT, this.params);
+          stepPhysics(this.world, FIXED_DT, activeParams);
           this.processWorldEvents();
           this.emitGlideTrails();
           this.accumulator -= FIXED_DT;

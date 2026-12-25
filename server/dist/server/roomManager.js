@@ -41,7 +41,7 @@ export class RoomManager {
     }
     createRoom(mode, socketId, preferredColor = 'white') {
         this.cleanupStaleRooms();
-        const safeMode = mode === 'freestyle' ? 'freestyle' : 'carrom';
+        const safeMode = mode === 'freestyle' ? 'freestyle' : mode === 'disc-pool' ? 'disc-pool' : 'carrom';
         const safeColor = preferredColor === 'black' ? 'black' : 'white';
         const code = generateRoomCode(this.rooms);
         const ruleEngine = getRuleEngine(safeMode);

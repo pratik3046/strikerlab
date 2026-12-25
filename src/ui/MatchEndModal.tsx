@@ -28,14 +28,15 @@ export default function MatchEndModal({
   const isOnline = online.active;
   const p1ColorLabel = playerColors[0] === 'white' ? 'White' : 'Black';
   const p2ColorLabel = playerColors[1] === 'white' ? 'White' : 'Black';
-  const p1Label = mode === 'carrom' ? `${p1ColorLabel} (P1)` : 'Player 1';
+  const isColorMode = mode === 'carrom' || mode === 'disc-pool';
+  const p1Label = isColorMode ? `${p1ColorLabel} (P1)` : 'Player 1';
   const p2Label = isOnline
-    ? mode === 'carrom'
+    ? isColorMode
       ? `${p2ColorLabel} (P2)`
       : 'Player 2'
     : playType === 'vs-ai'
       ? 'AI'
-      : mode === 'carrom'
+      : isColorMode
         ? `${p2ColorLabel} (P2)`
         : 'Player 2';
 
@@ -57,33 +58,44 @@ export default function MatchEndModal({
   const opponentWantsRematch = isOnline && online.rematchOpponentReady && !online.rematchSelfReady;
 
   return (
-    <div className="absolute inset-0 z-30 flex items-center justify-center bg-neutral-950/65 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-xs rounded-2xl border border-amber-300/25 bg-neutral-950/92 p-6 text-center shadow-2xl shadow-black/70 backdrop-blur-xl">
-        <div className="mb-1 text-[10px] font-semibold tracking-widest uppercase text-amber-400">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D0A08]/80 p-4">
+      <div className="w-full max-w-xs rounded-2xl border border-[#C9A45C]/35 bg-[#1E1712] p-6 text-center shadow-2xl">
+        <div className="mb-1 text-[10px] font-semibold tracking-[0.16em] uppercase text-[#E2B86B]">
           Match Complete
         </div>
-        <h2 className="text-2xl font-bold text-amber-50">{winnerLabel}</h2>
-        <p className="mt-1 text-xs capitalize text-neutral-400">
-          {mode === 'carrom' ? 'Classic Carrom' : 'Freestyle Points'}
+        <h2 className="text-2xl font-bold text-[#F6EBDA]">{winnerLabel}</h2>
+        <p className="mt-1 text-xs text-[#A8957E]">
+          {mode === 'carrom'
+            ? 'Classic Carrom'
+            : mode === 'disc-pool'
+              ? 'Disc Pool · No Queen'
+              : 'Freestyle Points'}
         </p>
 
-        <div className="my-5 grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-neutral-900/70 p-3">
+        <div className="my-5 grid grid-cols-2 gap-2.5 rounded-xl border border-[#C9A45C]/20 bg-[#261D16] p-3">
           <div>
-            <div className="text-[10px] text-neutral-400">{p1Label}</div>
-            <div className="font-mono text-xl font-bold text-amber-200">{scores[0]}</div>
+            <div className="text-[10px] font-medium text-[#A8957E]">{p1Label}</div>
+            <div className="font-mono text-2xl font-bold tabular-nums text-[#F2C15A]">
+              {scores[0]}
+            </div>
           </div>
           <div>
-            <div className="text-[10px] text-neutral-400">{p2Label}</div>
-            <div className="font-mono text-xl font-bold text-neutral-100">{scores[1]}</div>
+            <div className="text-[10px] font-medium text-[#A8957E]">{p2Label}</div>
+            <div className="font-mono text-2xl font-bold tabular-nums text-[#F6EBDA]">
+              {scores[1]}
+            </div>
           </div>
         </div>
 
-        <div className="mb-4 text-[11px] text-neutral-400">
-          Queen bonus: <span className="font-semibold text-rose-300">{queenLabel}</span>
-        </div>
+        {mode !== 'disc-pool' && (
+          <div className="mb-4 text-[11px] text-[#A8957E]">
+            Queen bonus:{' '}
+            <span className="font-semibold text-[#F0DFC0]">{queenLabel}</span>
+          </div>
+        )}
 
         {opponentWantsRematch && (
-          <div className="mb-3 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 py-1.5 text-[11px] font-medium text-emerald-200">
+          <div className="mb-3 rounded-lg border border-[#16653E]/70 bg-[#134E32]/55 px-3 py-1.5 text-[11px] font-medium text-[#D8F3E5]">
             Opponent requested a rematch!
           </div>
         )}
@@ -93,7 +105,7 @@ export default function MatchEndModal({
             type="button"
             disabled={waitingForOpponentRematch || (isOnline && online.opponentForfeited)}
             onClick={onRematch}
-            className="w-full rounded-xl bg-gradient-to-b from-amber-400 to-amber-500 py-2.5 text-sm font-bold text-neutral-950 shadow-lg shadow-amber-500/20 transition hover:from-amber-300 hover:to-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
+            className="h-11 w-full rounded-xl border border-[#C9A45C]/55 bg-[#16653E] text-sm font-semibold tracking-wide text-[#F6EBDA] shadow-lg transition hover:bg-[#1B7A4B] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {waitingForOpponentRematch
               ? 'Waiting for opponent…'
@@ -104,7 +116,7 @@ export default function MatchEndModal({
           <button
             type="button"
             onClick={onMainMenu}
-            className="w-full rounded-xl border border-white/15 bg-neutral-900 py-2 text-xs font-semibold text-neutral-200 transition hover:border-white/30 hover:text-amber-100"
+            className="h-10 w-full rounded-xl border border-[#C9A45C]/30 bg-[#261D16] text-xs font-semibold text-[#F0DFC0] transition hover:border-[#E2B86B] hover:bg-[#2E241C]"
           >
             Main Menu
           </button>

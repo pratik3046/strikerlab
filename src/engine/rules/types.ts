@@ -1,6 +1,7 @@
 import type { CoinColor, GameMode, PieceKind, PlayerIndex } from '../types';
 
 export type QueenStatus =
+  | 'none'
   | 'board'
   | 'pending-p0'
   | 'pending-p1'

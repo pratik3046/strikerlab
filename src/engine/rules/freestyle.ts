@@ -92,12 +92,20 @@ export const freestyleRules: RuleEngine = {
     let bonusTurn = false;
 
     if (summary.strikerPocketed) {
-      state.scores[active] = Math.max(0, state.scores[active] - FOUL_PENALTY);
-      events.push({
-        kind: 'foul',
-        message: `Foul! ${playerLabel(active)} -${FOUL_PENALTY} pts`,
-        player: active,
-      });
+      if (state.scores[active] > 0) {
+        state.scores[active] = Math.max(0, state.scores[active] - FOUL_PENALTY);
+        events.push({
+          kind: 'foul',
+          message: `Foul! ${playerLabel(active)} -${FOUL_PENALTY} pts`,
+          player: active,
+        });
+      } else {
+        events.push({
+          kind: 'foul',
+          message: 'Foul — turn passed',
+          player: active,
+        });
+      }
 
       if (state.queenStatus === pendingQueenKey) {
         state.queenStatus = 'board';
