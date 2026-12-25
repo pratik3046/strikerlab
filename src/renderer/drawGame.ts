@@ -40,11 +40,14 @@ type AtlasKey =
   | 'strikerSpec'
   | 'queenBounce'
   | 'strikerBounce'
-  | 'whiteBounce';
+  | 'whiteBounce'
+  | 'blackSpec'
+  | 'queenSpec';
 
 interface SpriteAtlas {
   canvas: HTMLCanvasElement;
   dpr: number;
+  isMobile: boolean;
   rects: Record<AtlasKey, AtlasRect>;
 }
 
@@ -55,7 +58,52 @@ const CRIMSON = '#C91E20';
 const LIGHT_SHADOW_DX = 2.0;
 const LIGHT_SHADOW_DY = 2.8;
 
+/** Overhead normalized key light vector L = normalize(-0.42, -0.52, 0.74). */
+const KEY_LX = -0.42 / Math.hypot(-0.42, -0.52, 0.74);
+const KEY_LY = -0.52 / Math.hypot(-0.42, -0.52, 0.74);
+
 let cachedAtlas: SpriteAtlas | null = null;
+let cachedMobileAtlas: SpriteAtlas | null = null;
+
+/** Deterministic seeded PRNG (Mulberry32) — zero Math.random(). */
+function createMulberry32(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function hash2D(ix: number, iy: number, seed: number): number {
+  let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(seed, 1442695041);
+  n = (n ^ (n >>> 13)) >>> 0;
+  n = Math.imul(n, 1274126177) >>> 0;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+function valueNoise2D(x: number, y: number, seed: number): number {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+  const a = hash2D(ix, iy, seed);
+  const b = hash2D(ix + 1, iy, seed);
+  const c = hash2D(ix, iy + 1, seed);
+  const d = hash2D(ix + 1, iy + 1, seed);
+  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+}
+
+function fbm2D(x: number, y: number, seed: number): number {
+  return (
+    valueNoise2D(x, y, seed) * 0.56 +
+    valueNoise2D(x * 2.07 + 11.3, y * 2.03 + 7.1, seed + 37) * 0.3 +
+    valueNoise2D(x * 4.13 + 5.7, y * 4.09 + 19.4, seed + 91) * 0.14
+  );
+}
 
 function hash1D(i: number, seed: number): number {
   let n = Math.imul(i, 374761393) + Math.imul(seed, 1442695041);
@@ -386,9 +434,581 @@ function drawBounceTemplate(
   ctx.fill();
 }
 
+// ---------------------------------------------------------------------------
+// Dedicated Mobile Supersampled Atlas (All 9 baked techniques, 100% opaque)
+// ---------------------------------------------------------------------------
+
+function traceMobileGroove(
+  ctx: CanvasRenderingContext2D,
+  radius: number,
+  seed: number,
+  amp: number,
+): void {
+  const steps = 64;
+  ctx.beginPath();
+  for (let i = 0; i <= steps; i++) {
+    const a = (i / steps) * Math.PI * 2;
+    const n = fbm2D(Math.cos(a) * 2.4 + 4.1, Math.sin(a) * 2.4 + 4.1, seed) - 0.5;
+    const r = radius + n * 2 * amp;
+    const px = Math.cos(a) * r;
+    const py = Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+}
+
+function drawMobileWoodGrain(
+  ctx: CanvasRenderingContext2D,
+  radius: number,
+  seed: number,
+  kind: Exclude<PieceKind, 'striker'>,
+): void {
+  if (kind === 'queen') return;
+  const rng = createMulberry32(seed);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(0, 0, radius - 0.8, 0, Math.PI * 2);
+  ctx.clip();
+
+  const lineCount = kind === 'white' ? 22 : 26;
+  const strokeDark =
+    kind === 'white' ? 'rgba(138, 96, 48, 0.14)' : 'rgba(12, 13, 18, 0.28)';
+  const strokeLight =
+    kind === 'white' ? 'rgba(255, 248, 232, 0.16)' : 'rgba(98, 106, 122, 0.1)';
+
+  for (let i = 0; i < lineCount; i++) {
+    const yBase = ((i + 0.5) / lineCount) * radius * 2 - radius;
+    const phase = rng() * Math.PI * 2;
+    const freq = 0.08 + rng() * 0.06;
+    const amp = kind === 'white' ? 1.15 : 0.65;
+    ctx.beginPath();
+    for (let x = -radius; x <= radius; x += 2.2) {
+      const warp = (fbm2D(x * 0.09 + 3, yBase * 0.12 + 5, seed + i * 7) - 0.5) * amp * 2;
+      const y = yBase + Math.sin(x * freq + phase) * amp * 0.45 + warp;
+      if (x === -radius) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = i % 2 === 0 ? strokeDark : strokeLight;
+    ctx.lineWidth = kind === 'white' ? 0.65 : 0.45;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawMobileCoinTemplate(
+  ctx: CanvasRenderingContext2D,
+  radius: number,
+  kind: Exclude<PieceKind, 'striker'>,
+): void {
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+
+  // Color-graded warm-key / cool-shadow split-tone palettes
+  let baseFill = '#D4B483';
+  let domeLight = '#F2E3C6';
+  let midTone = '#E3CAA0';
+  let bevelEdge = '#B8925C';
+  let grooveValley = 'rgba(72, 46, 20, 0.68)';
+  let grooveLip = 'rgba(255, 250, 236, 0.64)';
+  let rimStroke = 'rgba(54, 34, 16, 0.78)';
+  let seed = 411;
+
+  if (kind === 'black') {
+    baseFill = '#25272C';
+    domeLight = '#343840';
+    midTone = '#25272C';
+    bevelEdge = '#191B20';
+    grooveValley = 'rgba(8, 9, 13, 0.88)';
+    grooveLip = 'rgba(130, 140, 158, 0.44)';
+    rimStroke = 'rgba(10, 12, 16, 0.92)';
+    seed = 733;
+  } else if (kind === 'queen') {
+    baseFill = '#C81D24';
+    domeLight = '#E43336';
+    midTone = '#C81D24';
+    bevelEdge = '#7E0D12';
+    grooveValley = 'rgba(70, 6, 10, 0.74)';
+    grooveLip = 'rgba(255, 198, 190, 0.52)';
+    rimStroke = 'rgba(56, 6, 10, 0.86)';
+    seed = 919;
+  }
+
+  // 1. 100% solid opaque outer disc base (silhouette strictly 1:1 with COIN_RADIUS)
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.fillStyle = baseFill;
+  ctx.fill();
+
+  // 2. Crowned lathe cross-section + chamfered outer bevel
+  const bodyGrad = ctx.createRadialGradient(
+    radius * -0.14,
+    radius * -0.16,
+    radius * 0.05,
+    0,
+    0,
+    radius,
+  );
+  bodyGrad.addColorStop(0, domeLight);
+  bodyGrad.addColorStop(0.62, midTone);
+  bodyGrad.addColorStop(0.84, baseFill);
+  bodyGrad.addColorStop(1, bevelEdge);
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.fillStyle = bodyGrad;
+  ctx.fill();
+
+  // 3. Flat shoulder rim shading step
+  ctx.beginPath();
+  ctx.arc(0, 0, radius * 0.89, 0, Math.PI * 2);
+  ctx.strokeStyle =
+    kind === 'black'
+      ? 'rgba(67, 72, 82, 0.45)'
+      : kind === 'queen'
+        ? 'rgba(126, 13, 18, 0.36)'
+        : 'rgba(130, 94, 48, 0.28)';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  // 4. Noise-displaced organic wood grain (white & black only)
+  drawMobileWoodGrain(ctx, radius, seed, kind);
+
+  // 5. Subsurface scattering (baked 100% opaque — never lowers coin alpha)
+  if (kind === 'queen') {
+    const sss = ctx.createRadialGradient(0, 0, radius * 0.38, 0, 0, radius * 0.96);
+    sss.addColorStop(0, 'rgba(227, 59, 52, 0)');
+    sss.addColorStop(0.56, 'rgba(227, 59, 52, 0.48)');
+    sss.addColorStop(0.82, 'rgba(255, 92, 82, 0.3)');
+    sss.addColorStop(1, 'rgba(142, 16, 22, 0.32)');
+    ctx.beginPath();
+    ctx.arc(0, 0, radius - 0.4, 0, Math.PI * 2);
+    ctx.fillStyle = sss;
+    ctx.fill();
+  } else if (kind === 'white') {
+    const honey = ctx.createRadialGradient(
+      radius * 0.14,
+      radius * 0.16,
+      radius * 0.15,
+      0,
+      0,
+      radius * 0.95,
+    );
+    honey.addColorStop(0, 'rgba(232, 178, 86, 0)');
+    honey.addColorStop(0.7, 'rgba(218, 158, 72, 0.18)');
+    honey.addColorStop(1, 'rgba(176, 118, 48, 0.22)');
+    ctx.beginPath();
+    ctx.arc(0, 0, radius - 0.4, 0, Math.PI * 2);
+    ctx.fillStyle = honey;
+    ctx.fill();
+  }
+
+  // 6. 3 concentric noise-displaced turned lathe grooves with deep self-occlusion valleys
+  const grooveRatios = [0.77, 0.55, 0.32];
+  for (let i = 0; i < grooveRatios.length; i++) {
+    const gr = radius * grooveRatios[i];
+
+    // Recessed valley AO
+    traceMobileGroove(ctx, gr, seed + i * 31, 0.2);
+    ctx.strokeStyle = grooveValley;
+    ctx.lineWidth = i === 0 ? 1.6 : 1.25;
+    ctx.stroke();
+
+    // Inner lit ridge
+    traceMobileGroove(ctx, Math.max(1, gr - 0.85), seed + i * 31, 0.15);
+    ctx.strokeStyle = grooveLip;
+    ctx.lineWidth = 0.72;
+    ctx.stroke();
+  }
+
+  // Subtle orientation notch so coin spin reads clearly
+  ctx.beginPath();
+  ctx.moveTo(0, -radius * 0.33);
+  ctx.lineTo(0, -radius * 0.54);
+  ctx.strokeStyle = grooveValley;
+  ctx.lineWidth = 1.15;
+  ctx.stroke();
+
+  // Subtle cool-neutral outer rim & lower warm birch up-bounce
+  ctx.beginPath();
+  ctx.arc(0, 0, radius - 1.2, Math.PI * 0.14, Math.PI * 0.86);
+  ctx.strokeStyle =
+    kind === 'black'
+      ? 'rgba(182, 194, 212, 0.24)'
+      : kind === 'queen'
+        ? 'rgba(255, 206, 178, 0.24)'
+        : 'rgba(255, 244, 218, 0.28)';
+  ctx.lineWidth = 1.15;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(0, 0, radius - 0.45, 0, Math.PI * 2);
+  ctx.strokeStyle = rimStroke;
+  ctx.lineWidth = 1.05;
+  ctx.stroke();
+}
+
+function drawMobileStrikerTemplate(ctx: CanvasRenderingContext2D, radius: number): void {
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+
+  // 1. 100% solid opaque cream-ivory base disc (#F6EBDA)
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.fillStyle = '#F6EBDA';
+  ctx.fill();
+
+  // Crowned acrylic/ivory lathe profile
+  const bodyGrad = ctx.createRadialGradient(
+    radius * -0.14,
+    radius * -0.16,
+    radius * 0.06,
+    0,
+    0,
+    radius,
+  );
+  bodyGrad.addColorStop(0, '#FCF6EC');
+  bodyGrad.addColorStop(0.64, '#F6EBDA');
+  bodyGrad.addColorStop(0.88, '#E6D2B2');
+  bodyGrad.addColorStop(1, '#C9AF82');
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.fillStyle = bodyGrad;
+  ctx.fill();
+
+  // 2. Ultra-fine micro-polish / hairline swirl variation (Mulberry32)
+  const rng = createMulberry32(1337);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(0, 0, radius - 0.9, 0, Math.PI * 2);
+  ctx.clip();
+  for (let i = 0; i < 18; i++) {
+    const r = radius * (0.18 + rng() * 0.72);
+    const a0 = rng() * Math.PI * 2;
+    const span = 0.55 + rng() * 1.1;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, a0, a0 + span);
+    ctx.strokeStyle =
+      i % 2 === 0 ? 'rgba(182, 148, 98, 0.08)' : 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 0.45;
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // 3. Waxy warm amber-cream internal subsurface scatter glow (100% opaque)
+  const sss = ctx.createRadialGradient(
+    radius * 0.16,
+    radius * 0.2,
+    radius * 0.1,
+    0,
+    0,
+    radius * 0.96,
+  );
+  sss.addColorStop(0, 'rgba(255, 240, 206, 0.28)');
+  sss.addColorStop(0.66, 'rgba(242, 208, 146, 0.26)');
+  sss.addColorStop(0.9, 'rgba(218, 170, 98, 0.18)');
+  sss.addColorStop(1, 'rgba(196, 148, 86, 0)');
+  ctx.beginPath();
+  ctx.arc(0, 0, radius - 0.5, 0, Math.PI * 2);
+  ctx.fillStyle = sss;
+  ctx.fill();
+
+  // 4. Stepped inner bezel ring with deep self-occlusion valley
+  const ringR = radius * 0.8;
+  traceMobileGroove(ctx, ringR + 0.5, 1601, 0.1);
+  ctx.strokeStyle = 'rgba(42, 28, 16, 0.52)';
+  ctx.lineWidth = 1.65;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.25;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(0, 0, ringR - 2.1, 0, Math.PI * 2);
+  ctx.strokeStyle = '#B8191E';
+  ctx.lineWidth = 1.15;
+  ctx.stroke();
+
+  // 5. Razor-sharp parametric 8-point compass star emblem (high contrast)
+  const starOuter = ringR - 3.2;
+  const starMid = radius * 0.24;
+  for (let i = 0; i < 8; i++) {
+    const isCardinal = i % 2 === 0;
+    const tip = isCardinal ? starOuter : starOuter * 0.77;
+    ctx.save();
+    ctx.rotate((i * Math.PI) / 4);
+
+    ctx.beginPath();
+    ctx.moveTo(0, -tip);
+    ctx.lineTo(-2.75, -starMid * 0.64);
+    ctx.lineTo(0, 0);
+    ctx.closePath();
+    ctx.fillStyle = isCardinal ? '#1A1816' : '#7A1014';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(0, -tip);
+    ctx.lineTo(2.75, -starMid * 0.64);
+    ctx.lineTo(0, 0);
+    ctx.closePath();
+    ctx.fillStyle = isCardinal ? '#C81D24' : '#F6EBDA';
+    ctx.fill();
+
+    ctx.strokeStyle = '#1A1816';
+    ctx.lineWidth = 0.55;
+    ctx.beginPath();
+    ctx.moveTo(0, -tip);
+    ctx.lineTo(-2.75, -starMid * 0.64);
+    ctx.lineTo(0, 0);
+    ctx.lineTo(2.75, -starMid * 0.64);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Center dot
+  ctx.beginPath();
+  ctx.arc(0, 0, 2.9, 0, Math.PI * 2);
+  ctx.fillStyle = '#FCF6EC';
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 0.85;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(0, 0, 1.6, 0, Math.PI * 2);
+  ctx.fillStyle = '#C81D24';
+  ctx.fill();
+
+  // Crisp outer edge silhouette (strictly 1:1 with STRIKER_RADIUS)
+  ctx.beginPath();
+  ctx.arc(0, 0, radius - 0.45, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(64, 42, 22, 0.72)';
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+}
+
+/** Two-layer grounded contact AO + cool-neutral directional penumbra. */
+function drawMobileShadowTemplate(ctx: CanvasRenderingContext2D, radius: number): void {
+  // Soft cool-neutral penumbra
+  const penumbra = ctx.createRadialGradient(0, 0, radius * 0.42, 0, 0, radius);
+  penumbra.addColorStop(0, 'rgba(18, 18, 26, 0.42)');
+  penumbra.addColorStop(0.66, 'rgba(18, 18, 26, 0.24)');
+  penumbra.addColorStop(1, 'rgba(18, 18, 26, 0)');
+  ctx.fillStyle = penumbra;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Tight dark centered contact AO ring
+  const contact = ctx.createRadialGradient(0, 0, radius * 0.52, 0, 0, radius * 0.82);
+  contact.addColorStop(0, 'rgba(14, 14, 22, 0.34)');
+  contact.addColorStop(0.65, 'rgba(14, 14, 22, 0.22)');
+  contact.addColorStop(1, 'rgba(14, 14, 22, 0)');
+  ctx.fillStyle = contact;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius * 0.82, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** World-space PBR clearcoat + dielectric Fresnel + volumetric lamp catchlight (+ caustic rim for striker). */
+function drawMobileSpecTemplate(
+  ctx: CanvasRenderingContext2D,
+  radius: number,
+  mode: 'white' | 'black' | 'queen' | 'striker',
+): void {
+  const lx = KEY_LX * radius * 0.48;
+  const ly = KEY_LY * radius * 0.48;
+
+  if (mode === 'striker') {
+    // Volumetric overhead lamp sheen (roughness 0.16, clearcoat 0.68)
+    const sheen = ctx.createRadialGradient(lx, ly, 0, lx * 0.7, ly * 0.7, radius * 0.78);
+    sheen.addColorStop(0, 'rgba(255, 246, 224, 0.42)');
+    sheen.addColorStop(0.45, 'rgba(255, 246, 224, 0.14)');
+    sheen.addColorStop(1, 'rgba(255, 246, 224, 0)');
+    ctx.beginPath();
+    ctx.arc(0, 0, radius - 0.5, 0, Math.PI * 2);
+    ctx.fillStyle = sheen;
+    ctx.fill();
+
+    // Sharp acrylic clearcoat arc
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.89, -Math.PI * 0.9, -Math.PI * 0.24);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.lineWidth = 1.9;
+    ctx.stroke();
+
+    // Subtle far-bevel caustic refraction arc
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.86, Math.PI * 0.12, Math.PI * 0.46);
+    ctx.strokeStyle = 'rgba(255, 240, 200, 0.52)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  } else if (mode === 'queen') {
+    // Glossy lacquer clearcoat (roughness 0.26, clearcoat 0.52)
+    const sheen = ctx.createRadialGradient(lx, ly, 0, lx * 0.65, ly * 0.65, radius * 0.72);
+    sheen.addColorStop(0, 'rgba(255, 92, 82, 0.45)');
+    sheen.addColorStop(0.42, 'rgba(255, 246, 224, 0.16)');
+    sheen.addColorStop(1, 'rgba(255, 92, 82, 0)');
+    ctx.beginPath();
+    ctx.arc(0, 0, radius - 0.5, 0, Math.PI * 2);
+    ctx.fillStyle = sheen;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.87, -Math.PI * 0.9, -Math.PI * 0.24);
+    ctx.strokeStyle = 'rgba(255, 232, 220, 0.86)';
+    ctx.lineWidth = 1.65;
+    ctx.stroke();
+  } else if (mode === 'black') {
+    // Matte charcoal-ebony (roughness 0.56) with crisp cool-silver Fresnel edge rim
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.9, -Math.PI * 0.92, -Math.PI * 0.18);
+    ctx.strokeStyle = 'rgba(176, 188, 208, 0.58)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  } else {
+    // Turned beechwood satin clearcoat (roughness 0.44, clearcoat 0.22)
+    const sheen = ctx.createRadialGradient(lx, ly, 0, lx * 0.7, ly * 0.7, radius * 0.68);
+    sheen.addColorStop(0, 'rgba(255, 246, 224, 0.24)');
+    sheen.addColorStop(1, 'rgba(255, 246, 224, 0)');
+    ctx.beginPath();
+    ctx.arc(0, 0, radius - 0.5, 0, Math.PI * 2);
+    ctx.fillStyle = sheen;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.88, -Math.PI * 0.9, -Math.PI * 0.24);
+    ctx.strokeStyle = 'rgba(255, 252, 240, 0.58)';
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+  }
+}
+
+/** Ground bounce glow + optional far-side caustic crescent (striker & queen only). */
+function drawMobileBounceTemplate(
+  ctx: CanvasRenderingContext2D,
+  radius: number,
+  innerRgba: string,
+  causticRgba?: string,
+): void {
+  const grad = ctx.createRadialGradient(0, 0, radius * 0.18, 0, 0, radius);
+  grad.addColorStop(0, innerRgba);
+  grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (causticRgba) {
+    ctx.beginPath();
+    ctx.arc(radius * 0.16, radius * 0.2, radius * 0.66, Math.PI * 0.08, Math.PI * 0.52);
+    ctx.strokeStyle = causticRgba;
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  }
+}
+
+function getMobileSpriteAtlas(targetDpr: number): SpriteAtlas {
+  // Supersampled cell resolution: >= 160-192px square on phones, clamped safely <= 4.0x
+  const safeDpr = Math.min(4.0, Math.max(3.15, targetDpr * 1.8));
+  if (cachedMobileAtlas && Math.abs(cachedMobileAtlas.dpr - safeDpr) < 0.05) {
+    return cachedMobileAtlas;
+  }
+
+  const halfCellLogical = STRIKER_RADIUS + 8;
+  const cellPx = Math.ceil(halfCellLogical * 2 * safeDpr);
+  const cols = 6;
+  const rows = 2;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = cellPx * cols;
+  canvas.height = cellPx * rows;
+  const ctx = canvas.getContext('2d');
+
+  const keys: readonly AtlasKey[] = [
+    'white',
+    'black',
+    'queen',
+    'striker',
+    'shadow',
+    'coinSpec',
+    'strikerSpec',
+    'queenBounce',
+    'strikerBounce',
+    'whiteBounce',
+    'blackSpec',
+    'queenSpec',
+  ];
+
+  const rects = {} as Record<AtlasKey, AtlasRect>;
+
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const sx = col * cellPx;
+    const sy = row * cellPx;
+    rects[key] = { sx, sy, sw: cellPx, sh: cellPx, halfLogical: halfCellLogical };
+
+    if (!ctx) continue;
+
+    ctx.save();
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.beginPath();
+    ctx.rect(sx, sy, cellPx, cellPx);
+    ctx.clip();
+    ctx.translate(sx + cellPx / 2, sy + cellPx / 2);
+    ctx.scale(safeDpr, safeDpr);
+
+    if (key === 'white' || key === 'black' || key === 'queen') {
+      drawMobileCoinTemplate(ctx, COIN_RADIUS, key);
+    } else if (key === 'striker') {
+      drawMobileStrikerTemplate(ctx, STRIKER_RADIUS);
+    } else if (key === 'shadow') {
+      drawMobileShadowTemplate(ctx, STRIKER_RADIUS + 5.5);
+    } else if (key === 'coinSpec') {
+      drawMobileSpecTemplate(ctx, COIN_RADIUS, 'white');
+    } else if (key === 'blackSpec') {
+      drawMobileSpecTemplate(ctx, COIN_RADIUS, 'black');
+    } else if (key === 'queenSpec') {
+      drawMobileSpecTemplate(ctx, COIN_RADIUS, 'queen');
+    } else if (key === 'strikerSpec') {
+      drawMobileSpecTemplate(ctx, STRIKER_RADIUS, 'striker');
+    } else if (key === 'queenBounce') {
+      drawMobileBounceTemplate(
+        ctx,
+        COIN_RADIUS + 6,
+        'rgba(200, 29, 36, 0.16)',
+        'rgba(255, 84, 72, 0.24)',
+      );
+    } else if (key === 'strikerBounce') {
+      drawMobileBounceTemplate(
+        ctx,
+        STRIKER_RADIUS + 6,
+        'rgba(255, 240, 206, 0.16)',
+        'rgba(255, 244, 212, 0.3)',
+      );
+    } else {
+      drawMobileBounceTemplate(ctx, COIN_RADIUS + 4, 'rgba(240, 216, 174, 0.09)');
+    }
+
+    ctx.restore();
+  }
+
+  cachedMobileAtlas = { canvas, dpr: safeDpr, isMobile: true, rects };
+  return cachedMobileAtlas;
+}
+
 function getSpriteAtlas(targetDpr: number, isMobile: boolean): SpriteAtlas {
-  // Decouple atlas supersampling from the mobile canvas DPR cap so coins & striker stay razor-sharp
-  const safeDpr = Math.min(4.0, Math.max(isMobile ? 2.75 : 2.5, targetDpr * 1.5));
+  if (isMobile) {
+    return getMobileSpriteAtlas(targetDpr);
+  }
+  const safeDpr = Math.min(4.0, Math.max(2.5, targetDpr * 1.5));
   if (cachedAtlas && Math.abs(cachedAtlas.dpr - safeDpr) < 0.05) {
     return cachedAtlas;
   }
@@ -467,7 +1087,7 @@ function getSpriteAtlas(targetDpr: number, isMobile: boolean): SpriteAtlas {
     ctx.restore();
   }
 
-  cachedAtlas = { canvas, dpr: safeDpr, rects };
+  cachedAtlas = { canvas, dpr: safeDpr, isMobile: false, rects };
   return cachedAtlas;
 }
 
@@ -707,14 +1327,31 @@ export function drawGame(
     }
 
     // World-space subtle bevel highlight wrapped cleanly so alpha never leaks to the next coin
+    const specRect = atlas.isMobile
+      ? p.kind === 'queen'
+        ? atlas.rects.queenSpec
+        : p.kind === 'black'
+          ? atlas.rects.blackSpec
+          : coinSpecRect
+      : coinSpecRect;
     ctx.save();
-    ctx.globalAlpha = p.kind === 'queen' ? 0.95 : p.kind === 'black' ? 0.55 : 0.45;
+    ctx.globalAlpha = atlas.isMobile
+      ? p.kind === 'queen'
+        ? 0.96
+        : p.kind === 'black'
+          ? 0.85
+          : 0.78
+      : p.kind === 'queen'
+        ? 0.95
+        : p.kind === 'black'
+          ? 0.55
+          : 0.45;
     ctx.drawImage(
       atlasCanvas,
-      coinSpecRect.sx,
-      coinSpecRect.sy,
-      coinSpecRect.sw,
-      coinSpecRect.sh,
+      specRect.sx,
+      specRect.sy,
+      specRect.sw,
+      specRect.sh,
       p.x - half,
       p.y - half,
       half * 2,
