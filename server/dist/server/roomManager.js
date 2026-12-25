@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { BASELINE_CENTER_OFFSET, BOARD_HALF, DEFAULT_PHYSICS_PARAMS, FIXED_DT, STRIKER_BASELINE_Y, STRIKER_MAX_X, STRIKER_MIN_X, STRIKER_RADIUS, } from '../src/engine/constants';
 import { createInitialWorld, getStriker, launchStriker, stepPhysics } from '../src/engine/physics';
 import { getRuleEngine } from '../src/engine/rules/resolver';
-import { findNearestClearStrikerX, isStrikerBlocked } from '../src/engine/strikerPlacement';
+import { isStrikerBlocked, resolveLegalStrikerX } from '../src/engine/strikerPlacement';
 import { TURN_TIME_LIMIT_MS, } from '../src/net/protocol';
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_LENGTH = 6;
@@ -235,7 +235,7 @@ export class RoomManager {
             this.respawnCoinNearCenter(world, resp.kind);
         }
         const nextBaselineY = outcome.nextPlayer === 0 ? STRIKER_BASELINE_Y : BASELINE_CENTER_OFFSET;
-        striker.x = findNearestClearStrikerX(world.pieces, BOARD_HALF, nextBaselineY, STRIKER_RADIUS, STRIKER_MIN_X, STRIKER_MAX_X);
+        striker.x = resolveLegalStrikerX(world.pieces, BOARD_HALF, nextBaselineY, STRIKER_RADIUS, STRIKER_MIN_X, STRIKER_MAX_X).x;
         striker.y = nextBaselineY;
         striker.active = true;
         striker.pocketed = false;

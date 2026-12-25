@@ -1,6 +1,5 @@
 import {
   MAX_DRAG_DISTANCE,
-  STRIKER_BASELINE_Y,
   STRIKER_MAX_X,
   STRIKER_MIN_X,
   STRIKER_RADIUS,
@@ -13,6 +12,7 @@ export interface InputCallbacks {
   canInteract: () => boolean;
   getStriker: () => Piece;
   isPlacementClear: (x: number, y: number) => boolean;
+  resolveBaselineX?: (desiredX: number, y: number) => number;
   clientToBoard: (clientX: number, clientY: number) => { x: number; y: number };
   onUnlockAudio: () => void;
   onLaunch: (nx: number, ny: number, dragRatio: number) => void;
@@ -135,18 +135,21 @@ export class InputController {
 
     // Touch-friendly baseline drag band
     const bandHalfHeight = isTouch ? 48 : 34;
+    const baselineY = striker.y;
     const onBaselineBand =
       pt.x >= STRIKER_MIN_X - 28 &&
       pt.x <= STRIKER_MAX_X + 28 &&
-      Math.abs(pt.y - STRIKER_BASELINE_Y) <= bandHalfHeight;
+      Math.abs(pt.y - baselineY) <= bandHalfHeight;
 
     if (onBaselineBand) {
       this.activePointerId = event.pointerId;
       this.dragMode = 'baseline';
       this.aim.isAiming = false;
       this.aim.isDraggingBaseline = true;
-      striker.x = clamp(pt.x, STRIKER_MIN_X, STRIKER_MAX_X);
-      striker.y = STRIKER_BASELINE_Y;
+      striker.x = this.callbacks.resolveBaselineX
+        ? this.callbacks.resolveBaselineX(pt.x, baselineY)
+        : clamp(pt.x, STRIKER_MIN_X, STRIKER_MAX_X);
+      striker.y = baselineY;
       this.aim.placementValid = this.callbacks.isPlacementClear(striker.x, striker.y);
       this.canvas.setPointerCapture(event.pointerId);
       this.callbacks.onBaselineChange();
@@ -165,10 +168,18 @@ export class InputController {
     if (this.dragMode === 'aim') {
       this.updateAimVector(striker, pt.x, pt.y);
     } else if (this.dragMode === 'baseline') {
-      striker.x = clamp(pt.x, STRIKER_MIN_X, STRIKER_MAX_X);
-      striker.y = STRIKER_BASELINE_Y;
-      this.aim.placementValid = this.callbacks.isPlacementClear(striker.x, striker.y);
-      this.callbacks.onBaselineChange();
+      const baselineY = striker.y;
+      const nextX = this.callbacks.resolveBaselineX
+        ? this.callbacks.resolveBaselineX(pt.x, baselineY)
+        : clamp(pt.x, STRIKER_MIN_X, STRIKER_MAX_X);
+      if (Math.abs(nextX - striker.x) > 0.05) {
+        striker.x = nextX;
+        striker.y = baselineY;
+        this.aim.placementValid = this.callbacks.isPlacementClear(striker.x, striker.y);
+        this.callbacks.onBaselineChange();
+      } else {
+        this.aim.placementValid = this.callbacks.isPlacementClear(striker.x, striker.y);
+      }
     }
   };
 

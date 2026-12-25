@@ -7,7 +7,7 @@ import {
 } from './constants';
 import { POCKETS } from './pockets';
 import type { RuleEngine, RuleState } from './rules/types';
-import { findNearestClearStrikerX, isStrikerBlocked } from './strikerPlacement';
+import { isStrikerBlocked, resolveLegalStrikerX } from './strikerPlacement';
 import type { AiDifficulty, Piece, PieceKind, PlayerIndex, WorldState } from './types';
 import { clamp } from './vector';
 
@@ -258,14 +258,14 @@ export function computeAiShot(
       }
     }
 
-    const strikerX = findNearestClearStrikerX(
+    const strikerX = resolveLegalStrikerX(
       world.pieces,
       BOARD_HALF,
       baselineY,
       STRIKER_RADIUS,
       STRIKER_MIN_X,
       STRIKER_MAX_X,
-    );
+    ).x;
 
     const tx = fallbackTarget ? fallbackTarget.x : BOARD_HALF;
     const ty = fallbackTarget ? fallbackTarget.y : BOARD_HALF;

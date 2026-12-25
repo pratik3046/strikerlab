@@ -12,7 +12,7 @@ import {
 import { createInitialWorld, getStriker, launchStriker, stepPhysics } from '../src/engine/physics';
 import { getRuleEngine } from '../src/engine/rules/resolver';
 import type { RuleState } from '../src/engine/rules/types';
-import { findNearestClearStrikerX, isStrikerBlocked } from '../src/engine/strikerPlacement';
+import { isStrikerBlocked, resolveLegalStrikerX } from '../src/engine/strikerPlacement';
 import type { CoinColor, GameMode, Piece, PieceKind, PlayerIndex, WorldState } from '../src/engine/types';
 import {
   TURN_TIME_LIMIT_MS,
@@ -352,14 +352,14 @@ export class RoomManager {
     }
 
     const nextBaselineY = outcome.nextPlayer === 0 ? STRIKER_BASELINE_Y : BASELINE_CENTER_OFFSET;
-    striker.x = findNearestClearStrikerX(
+    striker.x = resolveLegalStrikerX(
       world.pieces,
       BOARD_HALF,
       nextBaselineY,
       STRIKER_RADIUS,
       STRIKER_MIN_X,
       STRIKER_MAX_X,
-    );
+    ).x;
     striker.y = nextBaselineY;
     striker.active = true;
     striker.pocketed = false;

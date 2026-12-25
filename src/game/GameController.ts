@@ -23,7 +23,7 @@ import {
 import { POCKETS } from '../engine/pockets';
 import { getRuleEngine } from '../engine/rules/resolver';
 import type { QueenStatus, RemainingCounts, RuleEngine, RuleState } from '../engine/rules/types';
-import { findNearestClearStrikerX, isStrikerBlocked } from '../engine/strikerPlacement';
+import { isStrikerBlocked, resolveLegalStrikerX } from '../engine/strikerPlacement';
 import type {
   CoinColor,
   GameMode,
@@ -243,6 +243,15 @@ export class GameController {
       canInteract: () => this.canLocalPlayerInteract(),
       getStriker: () => getStriker(this.world),
       isPlacementClear: (x, y) => !isStrikerBlocked(this.world.pieces, x, y, STRIKER_RADIUS),
+      resolveBaselineX: (desiredX, y) =>
+        resolveLegalStrikerX(
+          this.world.pieces,
+          desiredX,
+          y,
+          STRIKER_RADIUS,
+          STRIKER_MIN_X,
+          STRIKER_MAX_X,
+        ).x,
       clientToBoard: (clientX, clientY) => this.clientToBoard(clientX, clientY),
       onUnlockAudio: () => this.sound.unlock(),
       onLaunch: (nx, ny, dragRatio) => this.handleLocalRelease(nx, ny, dragRatio),
@@ -439,14 +448,26 @@ export class GameController {
       return;
     }
     const clampedT = clamp(t, 0, 1);
-    const x = STRIKER_MIN_X + clampedT * (STRIKER_MAX_X - STRIKER_MIN_X);
+    const desiredX = STRIKER_MIN_X + clampedT * (STRIKER_MAX_X - STRIKER_MIN_X);
     const baselineY = this.getBaselineYForPlayer(player);
+    const resolved = resolveLegalStrikerX(
+      this.world.pieces,
+      desiredX,
+      baselineY,
+      STRIKER_RADIUS,
+      STRIKER_MIN_X,
+      STRIKER_MAX_X,
+    );
     const striker = getStriker(this.world);
-    striker.x = x;
+    const moved = Math.abs(resolved.x - striker.x) > 0.05;
+    striker.x = resolved.x;
     striker.y = baselineY;
-    this.syncStrikerBlocked(false);
-    this.sendOnlinePreview(false);
-    this.emitHud(true);
+    const prevBlocked = this.lastStrikerBlocked;
+    this.syncStrikerBlocked(true);
+    if (moved || prevBlocked !== this.lastStrikerBlocked) {
+      this.sendOnlinePreview(false);
+      this.emitHud(true);
+    }
   }
 
   public updateParams(patch: Partial<PhysicsParams>): void {
@@ -1238,14 +1259,14 @@ export class GameController {
   }
 
   private findSafeBaselineX(preferredX: number, baselineY: number): number {
-    return findNearestClearStrikerX(
+    return resolveLegalStrikerX(
       this.world.pieces,
       preferredX,
       baselineY,
       STRIKER_RADIUS,
       STRIKER_MIN_X,
       STRIKER_MAX_X,
-    );
+    ).x;
   }
 
   private startLoop(): void {

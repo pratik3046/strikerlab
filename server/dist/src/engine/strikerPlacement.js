@@ -1,5 +1,4 @@
 const CONTACT_MARGIN = 0.5;
-const SCAN_STEP = 2;
 /**
  * Returns true if the striker placed at (strikerX, strikerY) touches or overlaps
  * any active, non-pocketed coin on the board.
@@ -21,26 +20,93 @@ export function isStrikerBlocked(pieces, strikerX, strikerY, strikerRadius) {
     return false;
 }
 /**
- * Returns preferredX clamped to [minX, maxX] if clear, otherwise scans outward
- * symmetrically (left and right) within [minX, maxX] to find the nearest legal
- * non-overlapping baseline X coordinate.
+ * Computes exact merged coin-clearance intervals along the baseline at strikerY
+ * and snaps/toggles desiredX to the nearest legal clear position inside [minX, maxX].
+ *
+ * - Inside a legal segment: returns desiredX (smooth 1:1 sliding).
+ * - Inside a blocked coin interval: snaps to the nearest legal edge inside [minX, maxX]
+ *   so dragging past the coin midpoint hops cleanly to the opposite clear side.
+ * - If a coin sits near a baseline end circle, forces the striker to the opposite clear edge.
+ * - If zero legal X positions exist (jammed baseline), returns { x: clamped, blocked: true }.
+ */
+export function resolveLegalStrikerX(pieces, desiredX, strikerY, strikerRadius, minX, maxX) {
+    const clamped = Math.max(minX, Math.min(maxX, desiredX));
+    const intervals = [];
+    for (let i = 0; i < pieces.length; i++) {
+        const p = pieces[i];
+        if (!p.active || p.pocketed || p.kind === 'striker') {
+            continue;
+        }
+        const rSum = strikerRadius + p.radius + CONTACT_MARGIN;
+        const dy = Math.abs(p.y - strikerY);
+        if (dy >= rSum) {
+            continue;
+        }
+        const dxClear = Math.sqrt(rSum * rSum - dy * dy);
+        intervals.push([p.x - dxClear, p.x + dxClear]);
+    }
+    if (intervals.length === 0) {
+        return { x: clamped, blocked: false };
+    }
+    // Sort by interval start and merge overlapping blocked spans
+    intervals.sort((a, b) => a[0] - b[0]);
+    const merged = [intervals[0]];
+    for (let i = 1; i < intervals.length; i++) {
+        const curr = intervals[i];
+        const last = merged[merged.length - 1];
+        if (curr[0] <= last[1]) {
+            if (curr[1] > last[1]) {
+                last[1] = curr[1];
+            }
+        }
+        else {
+            merged.push(curr);
+        }
+    }
+    // Build valid legal X segments inside [minX, maxX]
+    const legal = [];
+    let cursor = minX;
+    for (let i = 0; i < merged.length; i++) {
+        const [bStart, bEnd] = merged[i];
+        if (bEnd <= cursor) {
+            continue;
+        }
+        if (bStart > cursor) {
+            legal.push([cursor, Math.min(bStart, maxX)]);
+        }
+        if (bEnd >= maxX) {
+            cursor = maxX;
+            break;
+        }
+        cursor = bEnd;
+    }
+    if (cursor < maxX) {
+        legal.push([cursor, maxX]);
+    }
+    if (legal.length === 0) {
+        return { x: clamped, blocked: true };
+    }
+    let bestX = clamped;
+    let bestDist = Infinity;
+    for (let i = 0; i < legal.length; i++) {
+        const [segStart, segEnd] = legal[i];
+        const candidate = clamped < segStart ? segStart : clamped > segEnd ? segEnd : clamped;
+        const dist = Math.abs(candidate - clamped);
+        if (dist < bestDist) {
+            bestDist = dist;
+            bestX = candidate;
+            if (bestDist === 0) {
+                break;
+            }
+        }
+    }
+    return { x: bestX, blocked: isStrikerBlocked(pieces, bestX, strikerY, strikerRadius) };
+}
+/**
+ * Returns preferredX clamped to [minX, maxX] if clear, otherwise snaps to the
+ * nearest legal non-overlapping baseline X coordinate inside [minX, maxX].
  */
 export function findNearestClearStrikerX(pieces, preferredX, strikerY, strikerRadius, minX, maxX) {
-    const clamped = Math.max(minX, Math.min(maxX, preferredX));
-    if (!isStrikerBlocked(pieces, clamped, strikerY, strikerRadius)) {
-        return clamped;
-    }
-    const maxOffset = Math.max(clamped - minX, maxX - clamped);
-    for (let offset = SCAN_STEP; offset <= maxOffset; offset += SCAN_STEP) {
-        const right = clamped + offset;
-        if (right <= maxX && !isStrikerBlocked(pieces, right, strikerY, strikerRadius)) {
-            return right;
-        }
-        const left = clamped - offset;
-        if (left >= minX && !isStrikerBlocked(pieces, left, strikerY, strikerRadius)) {
-            return left;
-        }
-    }
-    return clamped;
+    return resolveLegalStrikerX(pieces, preferredX, strikerY, strikerRadius, minX, maxX).x;
 }
 //# sourceMappingURL=strikerPlacement.js.map
