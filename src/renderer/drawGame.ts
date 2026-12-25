@@ -386,8 +386,9 @@ function drawBounceTemplate(
   ctx.fill();
 }
 
-function getSpriteAtlas(targetDpr: number): SpriteAtlas {
-  const safeDpr = Math.max(2, Math.min(3, targetDpr));
+function getSpriteAtlas(targetDpr: number, isMobile: boolean): SpriteAtlas {
+  // Decouple atlas supersampling from the mobile canvas DPR cap so coins & striker stay razor-sharp
+  const safeDpr = Math.min(4.0, Math.max(isMobile ? 2.75 : 2.5, targetDpr * 1.5));
   if (cachedAtlas && Math.abs(cachedAtlas.dpr - safeDpr) < 0.05) {
     return cachedAtlas;
   }
@@ -565,7 +566,7 @@ export function drawGame(
 
   const shakeX = particles ? particles.shakeX : 0;
   const shakeY = particles ? particles.shakeY : 0;
-  const atlas = getSpriteAtlas(boardCache.dpr);
+  const atlas = getSpriteAtlas(boardCache.dpr, boardCache.isMobile);
   const atlasCanvas = atlas.canvas;
   const shadowRect = atlas.rects.shadow;
   const pieces = world.pieces;
@@ -670,6 +671,8 @@ export function drawGame(
   const coinSpecRect = atlas.rects.coinSpec;
   ctx.save();
   ctx.globalCompositeOperation = 'source-over';
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   for (let i = 0; i < pieces.length; i++) {
     const p = pieces[i];
     if (!p.active || p.pocketed || p.id === strikerId) {
@@ -726,6 +729,8 @@ export function drawGame(
     ctx.save();
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     if (striker.angle !== 0) {
       ctx.save();
       ctx.translate(striker.x, striker.y);

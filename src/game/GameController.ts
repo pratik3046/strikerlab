@@ -202,7 +202,7 @@ export class GameController {
     this.isMobileTier =
       Math.min(window.innerWidth, window.innerHeight) < 768 ||
       (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
-    const maxDpr = this.isMobileTier ? 1.5 : 2.0;
+    const maxDpr = this.isMobileTier ? 1.75 : 2.0;
     this.dpr = Math.max(1, Math.min(maxDpr, window.devicePixelRatio || 1));
     this.boardCache = createBoardCache(this.dpr, this.isMobileTier);
     this.world = createInitialWorld(this.config.mode);
@@ -1166,7 +1166,7 @@ export class GameController {
     const nextMobile =
       Math.min(window.innerWidth, window.innerHeight) < 768 ||
       (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
-    const maxDpr = nextMobile ? 1.5 : 2.0;
+    const maxDpr = nextMobile ? 1.75 : 2.0;
     const nextDpr = Math.max(1, Math.min(maxDpr, window.devicePixelRatio || 1));
 
     this.cssWidth = width;

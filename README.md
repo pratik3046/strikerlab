@@ -169,7 +169,8 @@ All rendering improvements preserve 1:1 physics silhouettes and keep zero change
 11. **Color Grading:**
     - Applied warm-key / cool-shadow split-toning baked into caches: cool-neutral espresso/slate crevices and shadows, calm plywood saturation, crisp piece separation (`white` `#EFE0C4`/`#D5B98E`, `black` `#222428`/`#3A3E44`, `queen` `#C21C22`/`#8E1016`), and a harmonized outer studio radial gradient (`#332720 → #1E1918 → #101014`).
 12. **Mobile Performance Optimization:**
-    - Detected coarse-pointer / narrow screens to cap DPR (`1.5` mobile / `2.0` desktop), use `{ alpha: false }` on the main canvas context with an opaque `#1E1918` fill, and ignore tiny address-bar resize jitter (`<4 px` width / `<6 px` height).
+    - Detected coarse-pointer / narrow screens to cap DPR (`1.75` mobile / `2.0` desktop), use `{ alpha: false }` on the main canvas context with an opaque `#1E1918` fill, and ignore tiny address-bar resize jitter (`<4 px` width / `<6 px` height).
+    - Decoupled the `5 × 2` master **Sprite Atlas** resolution from the mobile DPR cap (`Math.min(4.0, Math.max(isMobile ? 2.75 : 2.5, dpr * 1.5))`) and enabled `imageSmoothingEnabled = true` with `imageSmoothingQuality = 'high'` for opaque coin and striker blits.
     - Flattened the volumetric light overlay directly into the static board cache on mobile, scaled particle budgets (`40` dust / `20` tendrils / `0` ambient motes vs `128` / `64` / `16`), removed live `backdrop-blur` filters, and added `touch-action: none` / `-webkit-user-select: none`.
 
 ---
@@ -177,7 +178,7 @@ All rendering improvements preserve 1:1 physics silhouettes and keep zero change
 ## Gameplay, Audio & UI Updates
 
 - **Scoreboard & Wood-Track Striker Dragger (`src/ui/Scoreboard.tsx`, `src/ui/StrikerDragger.tsx`, `src/App.tsx`):**
-  - Symmetrical `grid-cols-[1fr_auto_1fr]` header locked to `--board-size` via `ResizeObserver` in a normal vertical flex flow (`Scoreboard` → optional top `StrikerDragger` → square board → bottom `StrikerDragger`) so the header never overlaps the board.
+  - Symmetrical `grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]` header with `overflow-hidden`, `min-w-0` columns, fixed square avatar tiles (`w-9 h-9 sm:w-11 sm:h-11 md:w-12 md:h-12`), pinned inner countdown rings, and wrapping center status text (`max-w-[38vw] sm:max-w-[220px]`), locked to `--board-size` via `ResizeObserver` in a normal vertical flex flow so avatars and badges never overflow on narrow screens.
   - Replaced plain range inputs with a tactile recessed satin hardwood capsule track and oversized ivory striker knob driven directly by Pointer Events (`48px` vertical touch target).
 - **Luxury Clubroom Navbar & Shell (`src/App.tsx`):**
   - Single-row `h-12` walnut/brass/ivory/emerald navbar with `shrink-0 whitespace-nowrap` (zero overlap from `320px` to ultrawide), miniature 8-point compass striker emblem, `STRIKERLAB` wordmark, mode pill, and responsive icon+label controls (`Audio`, `Reset`, `Physics`, `Menu / Leave`).

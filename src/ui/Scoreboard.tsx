@@ -44,7 +44,7 @@ function PlayerAvatar({
 
   return (
     <div
-      className={`relative flex shrink-0 items-center justify-center rounded-xl transition ${
+      className={`relative flex aspect-square h-9 w-9 shrink-0 items-center justify-center rounded-xl transition sm:h-11 sm:w-11 md:h-12 md:w-12 ${
         active
           ? isEndzone
             ? 'shadow-[0_0_16px_rgba(225,29,42,0.68)]'
@@ -54,19 +54,17 @@ function PlayerAvatar({
           : 'border border-white/15 opacity-75'
       }`}
       style={{
-        width: 'clamp(38px, 9.2vw, 48px)',
-        height: 'clamp(38px, 9.2vw, 48px)',
         background:
           accent === 'light'
             ? 'linear-gradient(145deg, #3c2f24 0%, #241b15 100%)'
             : 'linear-gradient(145deg, #27272c 0%, #16161a 100%)',
       }}
     >
-      {/* Crisp SVG shot-clock countdown stroke wrapping the active player's avatar */}
+      {/* Crisp SVG shot-clock countdown stroke pinned strictly inside the avatar box */}
       {active && (
         <svg
           viewBox="0 0 48 48"
-          className="pointer-events-none absolute -inset-[2px] h-[calc(100%+4px)] w-[calc(100%+4px)]"
+          className="pointer-events-none absolute inset-0 h-full w-full"
           aria-hidden="true"
         >
           <rect
@@ -119,7 +117,7 @@ function PlayerAvatar({
       {active && (
         <span
           key={isEndzone ? remainingSec : 'ok'}
-          className={`absolute -right-1.5 -bottom-1.5 flex h-4 min-w-[18px] items-center justify-center rounded-full px-1 font-mono text-[9px] font-bold tabular-nums ring-1 ring-[#14110e] ${
+          className={`absolute -right-1 -bottom-1 flex h-4 min-w-[18px] items-center justify-center rounded-full px-1 font-mono text-[9px] font-bold tabular-nums ring-1 ring-[#14110e] ${
             isEndzone
               ? 'animate-bounce bg-[#E11D2A] text-white'
               : isWarning
@@ -146,8 +144,7 @@ function CoinBadge({ kind }: { kind: 'white' | 'black' | 'queen' }) {
   return (
     <svg
       viewBox="0 0 24 24"
-      className="shrink-0 drop-shadow-sm"
-      style={{ width: 'clamp(16px, 4vw, 22px)', height: 'clamp(16px, 4vw, 22px)' }}
+      className="h-4 w-4 shrink-0 drop-shadow-sm sm:h-5 sm:w-5"
       aria-hidden="true"
     >
       <circle cx="12" cy="12" r="10.5" fill={outer} stroke="#14110f" strokeWidth="1.2" />
@@ -207,9 +204,9 @@ export default function Scoreboard({
       style={{ width: 'var(--board-size, min(94vw, 680px))', maxWidth: '100%' }}
     >
       {/* Symmetrical Player Header locked flush to the rendered board width */}
-      <div className="grid w-full grid-cols-[1fr_auto_1fr] items-center gap-2 rounded-2xl border border-[#C9A45C]/25 bg-[#1E1712]/96 px-2.5 py-1.5 shadow-xl sm:px-4 sm:py-2">
+      <div className="box-border grid w-full grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1.5 overflow-hidden rounded-2xl border border-[#C9A45C]/25 bg-[#1E1712]/96 px-2.5 py-2 shadow-xl sm:gap-2 sm:px-3.5 sm:py-2.5">
         {/* Left Player (Player 0) */}
-        <div className="flex items-center gap-2 sm:gap-2.5">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
           <PlayerAvatar
             initials={p1Name}
             isAi={false}
@@ -218,8 +215,8 @@ export default function Scoreboard({
             remainingSec={turnRemainingSec}
             limitSec={turnTimeLimitSec}
           />
-          <div className="flex min-w-0 flex-col leading-none">
-            <div className="flex items-center gap-1.5">
+          <div className="flex min-w-0 flex-1 flex-col leading-none">
+            <div className="flex min-w-0 items-center gap-1 sm:gap-1.5">
               <span
                 className={`truncate font-semibold tracking-wide ${
                   activePlayer === 0 ? 'text-amber-100' : 'text-neutral-300'
@@ -230,18 +227,15 @@ export default function Scoreboard({
               </span>
               {(p0QueenCovered || p0QueenPending) && (
                 <span
-                  className={p0QueenPending ? 'animate-pulse' : ''}
+                  className={p0QueenPending ? 'shrink-0 animate-pulse' : 'shrink-0'}
                   title={p0QueenCovered ? 'Queen Covered' : 'Cover Queen'}
                 >
                   <CoinBadge kind="queen" />
                 </span>
               )}
             </div>
-            <div className="mt-1 flex items-center gap-1.5">
-              <span
-                className="font-mono font-extrabold tracking-tight text-white tabular-nums"
-                style={{ fontSize: 'clamp(18px, 4.6vw, 25px)', lineHeight: 1 }}
-              >
+            <div className="mt-1 flex items-center gap-1 sm:gap-1.5">
+              <span className="font-mono text-lg leading-none font-extrabold tracking-tight text-white tabular-nums sm:text-2xl">
                 {p1Display}
               </span>
               <CoinBadge kind={playerColors[0]} />
@@ -257,8 +251,8 @@ export default function Scoreboard({
         </div>
 
         {/* Center Focal Indicator (Active Game Mode + Turn Status — no Queen pill here) */}
-        <div className="flex flex-col items-center gap-0.5">
-          <div className="rounded-full border border-[#C9A45C]/35 bg-[#261D16] px-3 py-0.5 text-[10px] font-bold tracking-[0.14em] uppercase whitespace-nowrap text-[#F2C15A]">
+        <div className="flex max-w-[38vw] min-w-0 flex-col items-center gap-0.5 text-center sm:max-w-[220px]">
+          <div className="rounded-full border border-[#C9A45C]/35 bg-[#261D16] px-2.5 py-0.5 text-[9px] font-bold tracking-[0.14em] whitespace-nowrap text-[#F2C15A] uppercase sm:px-3 sm:text-[10px]">
             {modeLabel}
           </div>
           <div className="flex items-center gap-1.5">
@@ -280,7 +274,7 @@ export default function Scoreboard({
           {toastMessage && (
             <span
               key={toastKey}
-              className="max-w-[160px] truncate text-center text-[10px] font-medium text-[#E9DFC6]/90 sm:max-w-[220px]"
+              className="w-full text-center text-[9px] leading-tight font-medium break-words text-[#E9DFC6]/90 sm:text-[10px]"
               title={toastMessage}
             >
               {toastMessage}
@@ -289,19 +283,19 @@ export default function Scoreboard({
         </div>
 
         {/* Right Player (Player 1 / AI / Opponent) */}
-        <div className="flex items-center justify-end gap-2 sm:gap-2.5">
-          <div className="flex min-w-0 flex-col items-end leading-none">
-            <div className="flex items-center gap-1.5">
+        <div className="flex min-w-0 items-center justify-end gap-1.5 sm:gap-2.5">
+          <div className="flex min-w-0 flex-1 flex-col items-end leading-none">
+            <div className="flex min-w-0 items-center justify-end gap-1 sm:gap-1.5">
               {(p1QueenCovered || p1QueenPending) && (
                 <span
-                  className={p1QueenPending ? 'animate-pulse' : ''}
+                  className={p1QueenPending ? 'shrink-0 animate-pulse' : 'shrink-0'}
                   title={p1QueenCovered ? 'Queen Covered' : 'Cover Queen'}
                 >
                   <CoinBadge kind="queen" />
                 </span>
               )}
               {aiThinking && (
-                <span className="h-1.5 w-1.5 animate-ping rounded-full bg-amber-400" />
+                <span className="h-1.5 w-1.5 shrink-0 animate-ping rounded-full bg-amber-400" />
               )}
               <span
                 className={`truncate font-semibold tracking-wide ${
@@ -312,7 +306,7 @@ export default function Scoreboard({
                 {p2Name}
               </span>
             </div>
-            <div className="mt-1 flex items-center gap-1.5">
+            <div className="mt-1 flex items-center gap-1 sm:gap-1.5">
               {isColorMode ? (
                 <span className="text-[10px] font-medium text-neutral-500">/{targetScore}</span>
               ) : (
@@ -321,10 +315,7 @@ export default function Scoreboard({
                 </span>
               )}
               <CoinBadge kind={playerColors[1]} />
-              <span
-                className="font-mono font-extrabold tracking-tight text-white tabular-nums"
-                style={{ fontSize: 'clamp(18px, 4.6vw, 25px)', lineHeight: 1 }}
-              >
+              <span className="font-mono text-lg leading-none font-extrabold tracking-tight text-white tabular-nums sm:text-2xl">
                 {p2Display}
               </span>
             </div>
