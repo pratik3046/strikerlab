@@ -62,6 +62,9 @@ export const classicCarromRules = {
         const pendingQueenKey = active === 0 ? 'pending-p0' : 'pending-p1';
         const coveredQueenKey = active === 0 ? 'covered-p0' : 'covered-p1';
         const wasQueenPending = state.queenStatus === pendingQueenKey;
+        const queenWasOnBoard = state.queenStatus === 'board';
+        const myRemainingAfter = myColor === 'white' ? remainingCounts.white : remainingCounts.black;
+        const lastCoinBeforeQueenFoul = myPocketedNow > 0 && myRemainingAfter === 0 && !queenPocketedNow && queenWasOnBoard;
         if (queenPocketedNow) {
             state.queenStatus = pendingQueenKey;
             events.push({
@@ -71,35 +74,49 @@ export const classicCarromRules = {
             });
         }
         let bonusTurn = false;
-        // Handle striker foul
-        if (summary.strikerPocketed) {
-            events.push({
-                kind: 'foul',
-                message: `Foul! ${playerLabel(state, active)} pocketed the striker`,
-                player: active,
-            });
-            // Return pending queen on foul
-            if (state.queenStatus === pendingQueenKey) {
-                state.queenStatus = 'board';
-                respawns.push({ kind: 'queen' });
+        // Handle striker foul and/or last-coin-before-Queen foul
+        if (summary.strikerPocketed || lastCoinBeforeQueenFoul) {
+            if (summary.strikerPocketed) {
                 events.push({
-                    kind: 'queen-returned',
-                    message: 'Queen returned to center',
+                    kind: 'foul',
+                    message: `Foul! ${playerLabel(state, active)} pocketed the striker`,
                     player: active,
                 });
+                // Return pending queen on striker foul
+                if (state.queenStatus === pendingQueenKey) {
+                    state.queenStatus = 'board';
+                    respawns.push({ kind: 'queen' });
+                    events.push({
+                        kind: 'queen-returned',
+                        message: 'Queen returned to center',
+                        player: active,
+                    });
+                }
+                // Return 1 own coin only if the player has already scored (> 0). Never queue debt at 0.
+                if (state.pocketedByPlayer[active] > 0) {
+                    state.pocketedByPlayer[active] -= 1;
+                    respawns.push({ kind: myColor });
+                    events.push({
+                        kind: 'due',
+                        message: 'Foul — 1 coin returned',
+                        player: active,
+                    });
+                }
+                else {
+                    events[events.length - 1].message = 'Foul — turn passed';
+                }
             }
-            // Return 1 own coin only if the player has already scored (> 0). Never queue debt at 0.
-            if (state.pocketedByPlayer[active] > 0) {
-                state.pocketedByPlayer[active] -= 1;
-                respawns.push({ kind: myColor });
+            if (lastCoinBeforeQueenFoul) {
+                // Must pocket Queen before clearing the final own coin — return 1 own coin to center.
+                if (state.pocketedByPlayer[active] > 0) {
+                    state.pocketedByPlayer[active] -= 1;
+                    respawns.push({ kind: myColor });
+                }
                 events.push({
-                    kind: 'due',
-                    message: 'Foul — 1 coin returned',
+                    kind: 'foul',
+                    message: 'Foul — must pocket Queen first!',
                     player: active,
                 });
-            }
-            else {
-                events[events.length - 1].message = 'Foul — turn passed';
             }
         }
         else {

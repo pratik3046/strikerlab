@@ -9,7 +9,7 @@ import {
   STRIKER_MASS,
   STRIKER_RADIUS,
 } from './constants';
-import { detectPocketCapture, isInsidePocketMouth } from './pockets';
+import { applyPocketRimSlope, detectPocketCapture } from './pockets';
 import type { GameMode, PhysicsParams, Piece, ShotEvent, WorldState } from './types';
 import { clamp } from './vector';
 
@@ -233,10 +233,6 @@ function applyFriction(piece: Piece, dt: number, params: PhysicsParams): void {
 }
 
 function resolveRailCollision(world: WorldState, piece: Piece, params: PhysicsParams): void {
-  if (isInsidePocketMouth(piece.x, piece.y, piece.radius * 0.45)) {
-    return;
-  }
-
   const r = piece.radius;
   const maxCoord = BOARD_SIZE - r;
   const e = params.railRestitution;
@@ -432,15 +428,19 @@ export function stepPhysics(world: WorldState, dt: number, params: PhysicsParams
     }
   }
 
-  // 4. Apply surface friction once per fixed step & check sleep state
+  // 4. Apply rim slope pull, surface friction, final anti-clip clamp & check sleep state
   let anyMoving = false;
   for (let i = 0; i < count; i++) {
     const p = pieces[i];
     if (!p.active || p.pocketed) {
       continue;
     }
+    const onSlope = applyPocketRimSlope(p, dt, params.pocketRimMaxSpeed);
     applyFriction(p, dt, params);
-    if (p.vx !== 0 || p.vy !== 0) {
+    const r = p.radius;
+    p.x = clamp(p.x, r, BOARD_SIZE - r);
+    p.y = clamp(p.y, r, BOARD_SIZE - r);
+    if (onSlope || p.vx !== 0 || p.vy !== 0) {
       anyMoving = true;
     }
   }

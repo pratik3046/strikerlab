@@ -76,13 +76,36 @@ export function computeAiShot(world, ruleEngine, ruleState, player, baselineY, d
     const strikerId = world.strikerId;
     const targetKinds = ruleEngine.getTargetKinds(ruleState, player);
     const targets = [];
+    // Classic Carrom rule: with 1 own coin remaining and Queen still on the board, AI must target the Queen.
+    const myColor = ruleState.playerColors[player];
+    let ownRemaining = 0;
+    let queenPiece = null;
     for (let i = 0; i < world.pieces.length; i++) {
         const p = world.pieces[i];
         if (!p.active || p.pocketed || p.id === strikerId) {
             continue;
         }
-        if (targetKinds.includes(p.kind)) {
-            targets.push(p);
+        if (p.kind === myColor)
+            ownRemaining += 1;
+        if (p.kind === 'queen')
+            queenPiece = p;
+    }
+    const mustTargetQueen = ruleState.mode === 'carrom' &&
+        ruleState.queenStatus === 'board' &&
+        ownRemaining === 1 &&
+        queenPiece !== null;
+    if (mustTargetQueen && queenPiece) {
+        targets.push(queenPiece);
+    }
+    else {
+        for (let i = 0; i < world.pieces.length; i++) {
+            const p = world.pieces[i];
+            if (!p.active || p.pocketed || p.id === strikerId) {
+                continue;
+            }
+            if (targetKinds.includes(p.kind)) {
+                targets.push(p);
+            }
         }
     }
     let bestScore = -Infinity;
