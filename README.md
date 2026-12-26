@@ -206,7 +206,7 @@ All rendering improvements preserve 1:1 physics silhouettes and keep zero change
 | --- | --- |
 | Logical board size | `740 × 740` (`1 unit = 1 mm`) |
 | `BASELINE_END_MARGIN` | `158` (`STRIKER_MIN_X = 158`, `STRIKER_MAX_X = 582`) |
-| Coin / Striker / Pocket radius | `15.9` / `20.65` / `22.25` |
+| Coin / Striker / Pocket radius | `18.5` / `24.0` / `26.5` |
 | Coin / Queen / Striker mass | `1.0` / `1.0` / `2.88` |
 | Fixed timestep / substeps | `1/120 s` / `8` |
 | `friction` | `390` u/s² |

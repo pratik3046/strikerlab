@@ -4,10 +4,10 @@ export const BOARD_HALF = BOARD_SIZE / 2;
 /** Wooden frame border thickness rendered outside the 740x740 surface. */
 export const FRAME_THICKNESS = 68;
 export const TOTAL_RENDER_SIZE = BOARD_SIZE + FRAME_THICKNESS * 2;
-/** Piece radii in logical units (ICF standard diameters halved). */
-export const COIN_RADIUS = 15.9; // 31.8 mm diameter
-export const STRIKER_RADIUS = 20.65; // 41.3 mm diameter
-export const POCKET_RADIUS = 22.25; // 44.5 mm diameter
+/** Piece radii in logical units (scaled up for bold, touch-friendly mobile Carrom proportions). */
+export const COIN_RADIUS = 18.5; // 37.0 mm diameter
+export const STRIKER_RADIUS = 24.0; // 48.0 mm diameter
+export const POCKET_RADIUS = 26.5; // 53.0 mm diameter
 /** Relative piece masses (ICF: coin ~5.2g, striker ~15g). */
 export const COIN_MASS = 1.0;
 export const QUEEN_MASS = 1.0;

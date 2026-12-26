@@ -923,7 +923,7 @@ function getMobileSpriteAtlas(targetDpr: number): SpriteAtlas {
     return cachedMobileAtlas;
   }
 
-  const halfCellLogical = STRIKER_RADIUS + 8;
+  const halfCellLogical = STRIKER_RADIUS + 9;
   const cellPx = Math.ceil(halfCellLogical * 2 * safeDpr);
   const cols = 6;
   const rows = 2;
@@ -1017,7 +1017,7 @@ function getSpriteAtlas(targetDpr: number, isMobile: boolean): SpriteAtlas {
     return cachedAtlas;
   }
 
-  const halfCellLogical = STRIKER_RADIUS + 6;
+  const halfCellLogical = STRIKER_RADIUS + 7;
   const cellPx = Math.ceil(halfCellLogical * 2 * safeDpr);
   const cols = 5;
   const rows = 2;

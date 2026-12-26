@@ -364,7 +364,7 @@ export default function App() {
       {/* Normal Vertical Flex Game Stage (Scoreboard → Optional Top Dragger → Board → Bottom Dragger) */}
       <div
         ref={stageRef}
-        className="relative flex min-h-0 flex-1 w-full flex-col items-center justify-between gap-1.5 px-3 py-1.5"
+        className="relative flex min-h-0 flex-1 w-full flex-col items-center justify-between gap-1.5 px-1.5 py-1.5 sm:px-3"
       >
         {/* Slot 1: Scoreboard Header strictly ABOVE the board, flush to --board-size */}
         {hud.phase === 'playing' && (
