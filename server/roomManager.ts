@@ -361,9 +361,13 @@ export class RoomManager {
       STRIKER_MAX_X,
     ).x;
     striker.y = nextBaselineY;
+    striker.vx = 0;
+    striker.vy = 0;
+    striker.omega = 0;
     striker.active = true;
     striker.pocketed = false;
     striker.pocketIndex = -1;
+    world.allSleeping = true;
   }
 
   private respawnCoinNearCenter(world: WorldState, kind: 'white' | 'black' | 'queen'): void {

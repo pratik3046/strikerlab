@@ -185,6 +185,7 @@ export class GameController {
   private isToggling = false;
   private toggleStartDist = 1;
   private toggleLift = 0;
+  private shotElapsedSec = 0;
 
   private resizeObserver: ResizeObserver;
   private onHudUpdate: HudListener;
@@ -518,6 +519,7 @@ export class GameController {
     this.aiAnim = null;
     this.aiPendingDelay = 0;
     this.accumulator = 0;
+    this.shotElapsedSec = 0;
     this.input.cancelDrag();
     this.particles.reset();
     this.placeStrikerOnBaseline(this.ruleState.activePlayer, BOARD_HALF);
@@ -864,6 +866,7 @@ export class GameController {
     this.strikerPocketedThisTurn = false;
     this.awaitingTurnResolve = true;
     this.aiAnim = null;
+    this.shotElapsedSec = 0;
     this.snapVisualStriker(striker.x);
 
     launchStriker(this.world, nx * speed, ny * speed);
@@ -1106,6 +1109,8 @@ export class GameController {
       this.aiPendingDelay -= dt;
       if (this.aiPendingDelay <= 0) {
         const baselineY = this.getBaselineYForPlayer(1);
+        // Always ensure striker is cleanly seated on the AI baseline before planning
+        this.placeStrikerOnBaseline(1, BOARD_HALF);
         const plan = computeAiShot(
           this.world,
           this.ruleEngine,
@@ -1339,6 +1344,7 @@ export class GameController {
       this.lastTimestamp = now;
 
       if (!this.world.allSleeping) {
+        this.shotElapsedSec += rawDt;
         this.accumulator += rawDt;
         const activeParams = this.getEffectiveParams();
         while (this.accumulator >= FIXED_DT) {
@@ -1348,7 +1354,52 @@ export class GameController {
           this.accumulator -= FIXED_DT;
           if (this.world.allSleeping) {
             this.accumulator = 0;
+            this.shotElapsedSec = 0;
             break;
+          }
+        }
+
+        // Anti-infinite-settling failsafe: never let a borderline rim coin stall a turn forever
+        if (!this.world.allSleeping && this.shotElapsedSec > 6.5) {
+          let maxSpeedSq = 0;
+          const pieces = this.world.pieces;
+          for (let i = 0; i < pieces.length; i++) {
+            const p = pieces[i];
+            if (!p.active || p.pocketed) continue;
+            const sSq = p.vx * p.vx + p.vy * p.vy;
+            if (sSq > maxSpeedSq) maxSpeedSq = sSq;
+          }
+          if (maxSpeedSq < 12 * 12 || this.shotElapsedSec > 10.0) {
+            for (let i = 0; i < pieces.length; i++) {
+              const p = pieces[i];
+              if (!p.active || p.pocketed) continue;
+              // Force-pocket any piece still overhanging a corner pocket mouth
+              for (let pi = 0; pi < POCKETS.length; pi++) {
+                const pocket = POCKETS[pi];
+                const dx = p.x - pocket.x;
+                const dy = p.y - pocket.y;
+                if (dx * dx + dy * dy < pocket.radius * pocket.radius) {
+                  p.active = false;
+                  p.pocketed = true;
+                  p.pocketIndex = pocket.index;
+                  p.x = pocket.x;
+                  p.y = pocket.y;
+                  this.world.pocketedCount += 1;
+                  if (p.id === this.world.strikerId) {
+                    this.strikerPocketedThisTurn = true;
+                  } else {
+                    this.turnPocketedKinds.push(p.kind);
+                  }
+                  break;
+                }
+              }
+              p.vx = 0;
+              p.vy = 0;
+              p.omega = 0;
+            }
+            this.world.allSleeping = true;
+            this.accumulator = 0;
+            this.shotElapsedSec = 0;
           }
         }
       }

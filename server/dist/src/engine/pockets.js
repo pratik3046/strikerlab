@@ -17,7 +17,7 @@ export const POCKETS = [
 export function detectPocketCapture(piece, captureFactor, rimMaxSpeed) {
     const speed = Math.sqrt(piece.vx * piece.vx + piece.vy * piece.vy);
     // Slow or resting coins hanging over the mouth always drop in cleanly instead of hovering on the rim.
-    const effectiveCapture = speed < 260
+    const effectiveCapture = speed < 280
         ? Math.max(captureFactor, 0.92)
         : Math.max(0.45, captureFactor - (rimMaxSpeed > 0 ? Math.min(1, speed / rimMaxSpeed) : 0) * 0.14);
     const effectiveRadius = POCKET_RADIUS * effectiveCapture;
@@ -33,13 +33,13 @@ export function detectPocketCapture(piece, captureFactor, rimMaxSpeed) {
     return null;
 }
 /**
- * Applies a subtle inward rim-slope pull when a piece overlaps the chamfered pocket lip
- * below lip-out speed so borderline rim shots roll realistically into the hole.
- * Returns true if the piece is inside the active rim slope zone.
+ * Applies a subtle inward rim-slope pull when a piece center sits inside the pocket lip
+ * (below lip-out speed) so borderline rim shots roll cleanly into the capture zone
+ * without trapping pieces against the rail clamp.
  */
 export function applyPocketRimSlope(piece, dt, rimMaxSpeed) {
     const inner = POCKET_RADIUS * 0.85;
-    const outer = POCKET_RADIUS + piece.radius * 0.35;
+    const outer = POCKET_RADIUS * 1.08;
     const outerSq = outer * outer;
     const speedSq = piece.vx * piece.vx + piece.vy * piece.vy;
     if (rimMaxSpeed > 0 && speedSq > rimMaxSpeed * rimMaxSpeed) {
@@ -53,7 +53,7 @@ export function applyPocketRimSlope(piece, dt, rimMaxSpeed) {
         if (distSq >= inner * inner && distSq < outerSq && distSq > 1e-6) {
             const dist = Math.sqrt(distSq);
             const t = 1 - (dist - inner) / (outer - inner);
-            const accel = 280 * Math.max(0.15, t);
+            const accel = 420 * Math.max(0.25, t);
             piece.vx += (dx / dist) * accel * dt;
             piece.vy += (dy / dist) * accel * dt;
             return true;

@@ -326,7 +326,7 @@ export function stepPhysics(world, dt, params) {
             resolveRailCollision(world, p, params);
         }
     }
-    // 4. Apply rim slope pull, surface friction, final anti-clip clamp & check sleep state
+    // 4. Apply rim slope pull, re-check capture, surface friction, hard anti-clip clamp & sleep state
     let anyMoving = false;
     for (let i = 0; i < count; i++) {
         const p = pieces[i];
@@ -334,11 +334,28 @@ export function stepPhysics(world, dt, params) {
             continue;
         }
         const onSlope = applyPocketRimSlope(p, dt, params.pocketRimMaxSpeed);
+        if (onSlope) {
+            const pocket = detectPocketCapture(p, params.pocketCaptureFactor, params.pocketRimMaxSpeed);
+            if (pocket !== null) {
+                const speed = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
+                p.active = false;
+                p.pocketed = true;
+                p.pocketIndex = pocket.index;
+                p.vx = 0;
+                p.vy = 0;
+                p.omega = 0;
+                p.x = pocket.x;
+                p.y = pocket.y;
+                world.pocketedCount += 1;
+                recordEvent(world, 'pocket', p.id, -1, speed, pocket.index);
+                continue;
+            }
+        }
         applyFriction(p, dt, params);
         const r = p.radius;
         p.x = clamp(p.x, r, BOARD_SIZE - r);
         p.y = clamp(p.y, r, BOARD_SIZE - r);
-        if (onSlope || p.vx !== 0 || p.vy !== 0) {
+        if (p.vx !== 0 || p.vy !== 0) {
             anyMoving = true;
         }
     }

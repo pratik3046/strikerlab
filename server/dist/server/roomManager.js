@@ -237,9 +237,13 @@ export class RoomManager {
         const nextBaselineY = outcome.nextPlayer === 0 ? STRIKER_BASELINE_Y : BASELINE_CENTER_OFFSET;
         striker.x = resolveLegalStrikerX(world.pieces, BOARD_HALF, nextBaselineY, STRIKER_RADIUS, STRIKER_MIN_X, STRIKER_MAX_X).x;
         striker.y = nextBaselineY;
+        striker.vx = 0;
+        striker.vy = 0;
+        striker.omega = 0;
         striker.active = true;
         striker.pocketed = false;
         striker.pocketIndex = -1;
+        world.allSleeping = true;
     }
     respawnCoinNearCenter(world, kind) {
         let target = null;
